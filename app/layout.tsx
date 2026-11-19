@@ -16,7 +16,7 @@ export const metadata: Metadata = {
   title: 'ZIS Solar · Производство и приход',
   description: 'Вашата соларна централа, MEMO цени и приход на едно место.',
   icons: {
-    icon: {url: '/zis-solar-icon.svg', type: 'image/svg+xml', sizes: 'any'},
+    icon: {url: '/zis-app-icon-192.png', type: 'image/png', sizes: '192x192'},
     apple: {url: '/zis-app-icon-180.png', type: 'image/png', sizes: '180x180'},
   },
 };

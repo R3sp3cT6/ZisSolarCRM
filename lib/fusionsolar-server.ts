@@ -1,5 +1,6 @@
 import {historyDays,nextHistoryDay} from './history-coverage';
 import 'server-only';
+import {refreshErrorMessage} from './refresh-error';
 const env=process.env;
 import {db,ensurePlant,saveReadings,syncMemo} from './solar-server';
 import {localDate,validDate,slotsForDay} from './energy';
@@ -30,7 +31,7 @@ export async function syncFusionDirect(owner:string,requestedDay=localDate(),opt
  const previousSuccess=state.lastSuccess;
  const persist=async()=>{await cacheWrite('fusion:'+owner,state);return connection.prepare('UPDATE fusion_state SET state=? WHERE owner=? AND lock_token=?').bind(JSON.stringify(state),owner,lock).run();};
  const api=fusionClient(owner,state,persist);const {available,reserve,call}=api;
- async function attempt(work:()=>Promise<void>){try{await work();}catch(error){errors.push(error instanceof Error?error.message:'Неуспешно Huawei преземање.');}}
+ async function attempt(work:()=>Promise<void>){try{await work();}catch(error){errors.push(refreshErrorMessage(error));}}
  async function hours(day:string){
   const prior=await connection.prepare("SELECT payload,updated_at FROM fusion_reports WHERE owner=? AND kind='hour' AND period=?").bind(owner,day).first<{payload:string;updated_at:string}>();
   if(prior&&day<localDate()&&JSON.parse(prior.payload).version===2&&JSON.parse(prior.payload).complete)return;

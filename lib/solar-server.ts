@@ -1,5 +1,6 @@
 import {buildDashboard,type DashboardSnapshot,type DbReading,type DbPrice} from './dashboard';
 import 'server-only';
+import {refreshErrorMessage} from './refresh-error';
 import {readContracts} from './contracts-server';
 import {readForecastComparison} from './forecast-comparison-server';
 import {attachForecastComparison} from './forecast-comparison';
@@ -8,21 +9,27 @@ export {db} from '../db/index';
 const env=process.env;
 import {contractFor,MEMO_URL,parseMemo,localDate,type Period,type ReadingInput} from './energy';
 export async function ensurePlant(owner:string){if(!owner)throw Error('Недостасува сопственикот на централата.');await db().prepare('INSERT INTO plants (owner, created_at) VALUES (?, ?) ON CONFLICT(owner) DO NOTHING').bind(owner,new Date().toISOString()).run();}
+async function fetchMemo(day:string){
+ try{
+  const response=await fetch(MEMO_URL,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({date:day}).toString(),signal:AbortSignal.timeout(18000)});
+  if(!response.ok)throw new Error('MEMO не одговори успешно.');
+  return await response.text();
+ }catch(error){throw new Error(refreshErrorMessage(error,'MEMO'));}
+}
 export async function syncMemo(day:string,force=false){
  const connection=db();const previous=await connection.prepare('SELECT * FROM sync_runs WHERE market_date=?').bind(day).first<{attempted_at:string;succeeded_at:string|null;error:string|null}>();
- if(previous&&Date.now()-Date.parse(previous.attempted_at)<(force?60000:previous.succeeded_at&&!previous.error&&day<localDate()?86400000:300000))return {updated:0,error:previous.error,cached:true};
+ if(previous&&Date.now()-Date.parse(previous.attempted_at)<(force?60000:previous.succeeded_at&&!previous.error&&day<localDate()?86400000:300000))return {updated:0,error:previous.error?refreshErrorMessage(previous.error):null,cached:true};
  const attempted=new Date().toISOString();
  await connection.prepare('INSERT INTO sync_runs (market_date,attempted_at) VALUES (?,?) ON CONFLICT(market_date) DO UPDATE SET attempted_at=excluded.attempted_at').bind(day,attempted).run();
  try{
-  const response=await fetch(MEMO_URL,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({date:day}).toString(),signal:AbortSignal.timeout(18000)});
-  if(!response.ok)throw new Error('MEMO не одговори успешно.');const html=await response.text();if(html.length>1500000)throw new Error('Неочекуван одговор од MEMO.');
+  const html=await fetchMemo(day);if(html.length>1500000)throw new Error('Неочекуван одговор од MEMO.');
   const points=parseMemo(html);if(!points.some(p=>p.marketDate===day))throw new Error('MEMO сè уште нема објавено целосни часовни цени за овој датум.');
   for(let i=0;i<points.length;i+=40){const statements=points.slice(i,i+40).flatMap(p=>[
     connection.prepare('INSERT INTO price_revisions (id,start,eur_cents,fetched_at) SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM prices WHERE start=? AND eur_cents=?)').bind(crypto.randomUUID(),p.start,p.eurCents,attempted,p.start,p.eurCents),
     connection.prepare('INSERT INTO prices (start,market_date,eur_cents,fetched_at,source) VALUES (?,?,?,?,?) ON CONFLICT(start) DO UPDATE SET eur_cents=excluded.eur_cents,fetched_at=excluded.fetched_at,source=excluded.source').bind(p.start,p.marketDate,p.eurCents,attempted,MEMO_URL)
   ]);await connection.batch(statements);}
   await connection.prepare('UPDATE sync_runs SET succeeded_at=?,error=NULL WHERE market_date=?').bind(attempted,day).run();return {updated:points.length,error:null,cached:false};
- }catch(error){const message=error instanceof Error?error.message:'Неуспешно преземање на MEMO цени.';await connection.prepare('UPDATE sync_runs SET error=? WHERE market_date=?').bind(message,day).run();return {updated:0,error:message,cached:false};}
+ }catch(error){const message=refreshErrorMessage(error);await connection.prepare('UPDATE sync_runs SET error=? WHERE market_date=?').bind(message,day).run();return {updated:0,error:message,cached:false};}
 }
 export async function saveReadings(owner:string,rows:ReadingInput[],source:string,preserveMissing=false,fillOnly=false){
  await ensurePlant(owner);const connection=db();const now=new Date().toISOString();

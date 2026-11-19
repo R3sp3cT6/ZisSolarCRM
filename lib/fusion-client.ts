@@ -1,4 +1,5 @@
 import 'server-only';
+import {refreshErrorMessage} from './refresh-error';
 import {localDate,slotsForDay,type ReadingInput} from './energy';
 import {FUSION_ORIGIN,FUSION_STATION,parseFusionLive} from './fusionsolar';
 import {LIVE_REFRESH_MS,GRID_EXPORT_COUNTER,parseCounterHistory,counterAnchor,counterHours,liveCounterDelta,retainLiveHours,type CounterAnchor,type LiveHour} from './fusion-telemetry';
@@ -16,6 +17,18 @@ async function unseal(value:string,owner:string){
 async function secretKey(owner:string){return crypto.subtle.importKey('raw',await crypto.subtle.digest('SHA-256',new TextEncoder().encode(env.FUSIONSOLAR_PASSWORD+'\n'+owner)),{name:'AES-GCM'},false,['encrypt','decrypt']);}
 function apiError(code:number){return code===407?'Huawei го достигна ограничувањето за API повици. Следното преземање ќе се обиде подоцна.':code===20400?'Huawei ја одби API најавата. Проверете ја API сметката.':`Huawei не го исполни барањето (код ${code}).`;}
 
+async function requestHuawei(path:string,body:unknown,headers:Record<string,string>={}){
+ try{
+  const response=await fetch(FUSION_ORIGIN+path,{
+   method:'POST',redirect:'manual',headers:{'Content-Type':'application/json','Accept':'application/json',...headers},
+   body:JSON.stringify(body),signal:AbortSignal.timeout(18000)
+  });
+  if(!response.ok)throw new Error('Huawei API серверот не одговори успешно.');
+  const payload=await response.json() as Envelope;
+  return {response,payload};
+ }catch(error){throw new Error(refreshErrorMessage(error,'Huawei'));}
+}
+
 export function fusionClient(owner:string,state:FusionState,persist:()=>Promise<unknown>){
  state.calls??={};
  function available(path:string,interval:number,max:number){const times=(state.calls![path]??[]).filter(t=>t>Date.now()-DAY);state.calls![path]=times;return times.length<max&&(!times.length||Date.now()-times[times.length-1]>=interval);}
@@ -26,16 +39,14 @@ export function fusionClient(owner:string,state:FusionState,persist:()=>Promise<
   if(state.session&&state.expires&&state.expires>Date.now()+60000){try{session=JSON.parse(await unseal(state.session,owner));if(session)return session;}catch{state.session=undefined;}}
   // A failed password is never retried in a loop; a new login invalidates earlier Huawei tokens.
   await reserve('/thirdData/login',10*60000,144);
-  const response=await fetch(FUSION_ORIGIN+'/thirdData/login',{method:'POST',redirect:'manual',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({userName:env.FUSIONSOLAR_USERNAME,systemCode:env.FUSIONSOLAR_PASSWORD}),signal:AbortSignal.timeout(18000)});
-  if(!response.ok)throw new Error('Huawei API серверот не е достапен.');const payload=await response.json() as Envelope;
+  const {response,payload}=await requestHuawei('/thirdData/login',{userName:env.FUSIONSOLAR_USERNAME,systemCode:env.FUSIONSOLAR_PASSWORD});
   if(!payload.success)throw new Error(apiError(payload.failCode));
   const token=response.headers.get('xsrf-token');if(!token)throw new Error('Huawei не врати API токен.');
   const cookie=response.headers.getSetCookie().map(c=>c.split(';')[0]).join('; ');session={token,cookie};state.session=await seal(JSON.stringify(session),owner);state.expires=Date.now()+28*60000;await persist();return session;
  }
  async function call(path:string,body:unknown,interval:number,max:number,key=path){
   const auth=await login();await reserve(key,interval,max);
-  const response=await fetch(FUSION_ORIGIN+path,{method:'POST',redirect:'manual',headers:{'Content-Type':'application/json','Accept':'application/json','XSRF-TOKEN':auth.token,...(auth.cookie?{Cookie:auth.cookie}:{})},body:JSON.stringify(body),signal:AbortSignal.timeout(18000)});
-  if(!response.ok)throw new Error('Huawei API серверот не одговори успешно.');const payload=await response.json() as Envelope;
+  const {payload}=await requestHuawei(path,body,{'XSRF-TOKEN':auth.token,...(auth.cookie?{Cookie:auth.cookie}:{})});
   if(!payload.success){if([305,20004].includes(payload.failCode)){state.expires=0;state.session=undefined;}throw new Error(apiError(payload.failCode));}return payload.data;
  }
 
@@ -45,7 +56,7 @@ export async function collectTelemetry(state:FusionState,api:ReturnType<typeof f
  const {available,reserve,call}=api;let updated=0;const errors:string[]=[];
  state.partialHours=retainLiveHours(state.partialHours??[],state.liveHour?[state.liveHour]:[]);
  function remember(hour:LiveHour){state.partialHours=retainLiveHours(state.partialHours??[],[hour]);state.liveHour=state.partialHours.find(r=>r.start===hour.start)??hour;}
- async function attempt(work:()=>Promise<void>){try{await work();}catch(error){errors.push(error instanceof Error?error.message:'Неуспешно Huawei преземање.');}}
+ async function attempt(work:()=>Promise<void>){try{await work();}catch(error){errors.push(refreshErrorMessage(error));}}
   // Both series need a boundary for the current hour. Share the 26/day quota
   // equally and fetch the oldest eligible series, one batch per refresh.
   // Align to calendar hours rather than a rolling 59-minute delay. A 15-minute

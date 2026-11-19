@@ -29,6 +29,7 @@ const config = defaultForecastConfig();
 test('Macedonian and English number separators are deterministic across ICU locale support', () => {
   assert.equal(formatNumber(1234.5, 2, 'mk'), '1.234,50');
   assert.equal(formatNumber(1234.5, 2, 'en'), '1,234.50');
+  assert.equal(formatNumber(1234.5, 2, 'mk', 0), '1.234,5');
   assert.equal(formatNumber(null), '—');
 });
 const prices = (from, n) =>

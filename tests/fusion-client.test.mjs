@@ -1,9 +1,18 @@
 import {test,mock} from 'node:test';
 import assert from 'node:assert/strict';
-import {collectTelemetry} from '../lib/fusion-client.ts';
+import {collectTelemetry,fusionClient} from '../lib/fusion-client.ts';
 import {FUSION_STATION} from '../lib/fusionsolar.ts';
 
 const HOUR=3600000,now=Date.parse('2026-09-09T08:45:00.000Z');
+void test('a Huawei login timeout keeps its source and preserves the last successful reading',async t=>{
+ t.mock.method(globalThis,'fetch',async()=>{throw new DOMException('The operation was aborted due to timeout','TimeoutError');});
+ const lastSuccess='2026-09-09T08:35:00.000Z';
+ const state={devices:[1],live:{day:'2026-09-09',powerKw:42},lastSuccess};
+ const client=fusionClient('owner',state,async()=>{});
+ const result=await collectTelemetry(state,client,async()=>0);
+ assert.equal(result.error,'Huawei не одговори навреме.');
+ assert.equal(state.live.powerKw,42);assert.equal(state.lastSuccess,lastSuccess);
+});
 const point=(id,at,counter)=>({devId:id,collectTime:at,dataItemMap:{total_cap:counter,active_cap:counter}});
 function apiFor(state,{missingBoundary=false}={}){
  const requests=[];

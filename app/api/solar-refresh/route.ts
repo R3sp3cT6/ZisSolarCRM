@@ -3,6 +3,7 @@ import {getUser,authLimit} from '@/lib/auth';
 import {refreshActive} from '@/lib/solar-cache';
 import {refreshLimit} from '@/lib/session-cache';
 import {sharedCache} from '@/lib/shared-cache';
+import {refreshErrorMessage} from '@/lib/refresh-error';
 export const dynamic='force-dynamic';
 export const maxDuration=240;
 export const runtime='nodejs';
@@ -15,8 +16,9 @@ export async function POST(request:Request){return withDatabaseUsage(async()=>{
  if(request.headers.get('Origin')!==new URL(request.url).origin)return Response.json({error:'Невалидно потекло на барањето.'},{status:403});
  if(!(sharedCache()?await refreshLimit(user.userId):await authLimit('solar-refresh:'+user.userId,30)))return Response.json({error:'Премногу освежувања. Обидете се подоцна.'},{status:429});
  try{
-  return Response.json(await refreshActive(user.plantOwner),{headers:{'Cache-Control':'private, no-store'}});
+  const result=await refreshActive(user.plantOwner);
+  return Response.json({...result,error:result.error?refreshErrorMessage(result.error):null},{headers:{'Cache-Control':'private, no-store'}});
  }catch{
-  return Response.json({error:'Освежувањето не успеа. Зачуваните податоци остануваат достапни.'},{status:502});
+  return Response.json({error:'Освежувањето не успеа.'},{status:502,headers:{'Cache-Control':'private, no-store'}});
  }
 });}

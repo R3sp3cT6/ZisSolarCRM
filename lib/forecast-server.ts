@@ -43,6 +43,13 @@ async function loadConfig(owner: string) {
     .first<{ config: ForecastConfig }>();
   return row?.config ?? defaultForecastConfig();
 }
+async function loadLatestForecast(owner: string) {
+  const run = await db()
+    .prepare('SELECT payload FROM forecast_runs WHERE owner=? ORDER BY issued_at DESC LIMIT 1')
+    .bind(owner)
+    .first<{ payload: ForecastPayload }>();
+  return run?.payload ?? null;
+}
 export async function readForecast(owner: string): Promise<ForecastView> {
   const contracts = await readContracts();
   const priced = (view: ForecastView): ForecastView => ({
@@ -55,16 +62,11 @@ export async function readForecast(owner: string): Promise<ForecastView> {
   } catch {
     /* SQL remains a fallback when Redis is unavailable. */
   }
-  const [config, run] = await Promise.all([
+  const [config, forecast] = await Promise.all([
     loadConfig(owner),
-    db()
-      .prepare(
-        'SELECT payload FROM forecast_runs WHERE owner=? ORDER BY issued_at DESC LIMIT 1',
-      )
-      .bind(owner)
-      .first<{ payload: ForecastPayload }>(),
+    loadLatestForecast(owner),
   ]);
-  const view = { owner, config, forecast: run?.payload ?? null };
+  const view = { owner, config, forecast };
   try {
     await cacheWrite(key(owner), view, 7 * 86400);
   } catch {}
@@ -390,16 +392,16 @@ export async function handleForecastPost(request: Request) {
       const saved = await withCacheLock(
         key(user.plantOwner),
         async () => {
+          const forecast = await loadLatestForecast(user.plantOwner);
           await db()
             .prepare(
               'INSERT INTO forecast_settings(owner,config) VALUES (?,?::jsonb) ON CONFLICT(owner) DO UPDATE SET config=excluded.config,updated_at=now()',
             )
             .bind(user.plantOwner, JSON.stringify(next))
             .run();
-          // Invalidate the full view; old runs retain their own immutable configuration.
           await cacheWrite(
             key(user.plantOwner),
-            { owner: user.plantOwner, config: next, forecast: null },
+            { owner: user.plantOwner, config: next, forecast },
             7 * 86400,
           );
         },

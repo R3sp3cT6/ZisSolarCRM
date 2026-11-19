@@ -2,7 +2,8 @@
 import { formatPlantTime } from '@/lib/plant-time';
 import { convertMoney, getCurrency } from '@/lib/currency';
 import { useCurrency } from '@/components/currency-switch';
-import { t, getLocale } from '@/lib/language';
+import { t, getLanguage, getLocale } from '@/lib/language';
+import { formatNumber } from '@/lib/number-format';
 import { useLanguage } from '@/components/language-switch';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { chartTopMargin, tooltipPlacement } from '@/lib/chart-tooltip';
@@ -27,11 +28,7 @@ import type { getDashboard } from '@/lib/solar-server';
 
 type Data = Awaited<ReturnType<typeof getDashboard>>;
 type ChartMode = 'line' | 'column';
-const formatValue = (value: number) =>
-  new Intl.NumberFormat(getLocale(), {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(value);
+const formatValue = (value: number) => formatNumber(value, 2, getLanguage());
 const preferenceKey = 'zis-solar-energy-chart';
 const tooltipStyle = {
   borderRadius: 10,
@@ -66,9 +63,7 @@ function UnitTick({
       <tspan>
         {energy
           ? formatValue(value)
-          : new Intl.NumberFormat(getLocale(), {
-              maximumFractionDigits: 2,
-            }).format(value)}
+          : formatNumber(value, 2, getLanguage(), 0)}
       </tspan>
       <tspan dx={3} fontSize={8} opacity={0.75}>
         {unit}
@@ -281,7 +276,7 @@ export function EnergyChart({
                 <ComposedChart
                   data={data.chart.map((point) => ({
                     ...point,
-                    label: period === 'day' || period === 'hour' ? formatPlantTime(point.key) : point.label,
+                    label: period === 'day' || period === 'hour' ? formatPlantTime(point.key, getLocale()) : point.label,
                     revenue: convertMoney(point.revenue),
                     productionMwh: toMwh(point.productionKwh),
                     forecastMwh: toMwh(point.forecastProductionKwh ?? null),

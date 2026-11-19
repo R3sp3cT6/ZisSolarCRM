@@ -11,6 +11,7 @@ let user,
   queries,
   limited,
   dbFailure,
+  calculationFailure,
   cacheFailure,
   locked,
   records,
@@ -72,6 +73,8 @@ mock.module('../db/index.ts', {
           return {
             first: async () => {
               if (dbFailure) throw Error('private database secret');
+              if (calculationFailure && sql.includes('AND run_key=?'))
+                throw Error('calculation interrupted');
               if (sql.includes('forecast_settings'))
                 return config ? { config } : null;
               if (sql.includes('SELECT count')) return { hours: 0, mae: null };
@@ -139,6 +142,7 @@ beforeEach(() => {
   queries = [];
   limited = false;
   dbFailure = false;
+  calculationFailure = false;
   cacheFailure = false;
   locked = false;
   records = [];
@@ -213,6 +217,21 @@ await test('failed cache publication never reports success and persistence remai
   await runForecast('assigned');
   assert.equal(records.length, 1);
   assert.equal(cache.forecast.id, records[0].id);
+});
+await test('changing settings preserves the last forecast when the new calculation fails', async () => {
+  const previous = await runForecast('assigned');
+  cache = null;
+  calculationFailure = true;
+
+  const result = await handleForecastPost(req({
+    action: 'configure',
+    config: { ...previous.config, lossPercent: 15 },
+  }));
+  assert.equal(result.status, 503);
+  const view = await (await handleForecastGet()).json();
+  assert.equal(view.config.lossPercent, 15);
+  assert.deepEqual(view.forecast, previous.forecast);
+  assert.notEqual(view.config.version, view.forecast.config.version);
 });
 await test('cron is authenticated and exits before SQL outside local schedule in both seasons', async () => {
   process.env.CRON_SECRET = 'test-cron';

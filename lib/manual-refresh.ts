@@ -7,6 +7,7 @@ import {syncFusion} from './fusionsolar-server';
 import {syncMemo} from './solar-server';
 import {mutateAndCache} from './solar-cache';
 import type {RefreshSource,RefreshItem,ManualRefreshResult} from './manual-refresh-result';
+import {refreshErrorMessage} from './refresh-error';
 
 const pendingMemo='MEMO сè уште нема објавено целосни часовни цени за овој датум.';
 const plantBusy='Податоците веќе се дополнуваат. Обидете се повторно.';
@@ -24,6 +25,7 @@ export async function runManualRefresh(owner:string,source:RefreshSource,day:str
    items.push({source:'Huawei',day:today,updated:result.updated,
     status:!result.configured?'unconfigured':'busy' in result&&result.busy?'busy':result.error?'error':delayed?'partial':('liveUpdated' in result&&result.liveUpdated)||result.updated>0?'updated':'cached',
     ...(productionThrough!==undefined?{productionThrough}:{}),
+    ...(result.error?{message:refreshErrorMessage(result.error)}:{}),
     lastSuccess:'lastSuccess' in result?result.lastSuccess:null});
   }catch{items.push({source:'Huawei',day:today,status:'error',updated:0});}
  }
@@ -35,7 +37,8 @@ export async function runManualRefresh(owner:string,source:RefreshSource,day:str
     try{
      const result=await syncMemo(date,true);
      results.push({source:'MEMO',day:date,updated:result.updated,
-      status:result.error===pendingMemo?'pending':result.error?'error':result.cached?'cached':'updated'});
+      status:result.error===pendingMemo?'pending':result.error?'error':result.cached?'cached':'updated',
+      ...(result.error&&result.error!==pendingMemo?{message:refreshErrorMessage(result.error)}:{})});
     }catch{results.push({source:'MEMO',day:date,status:'error',updated:0});}
    }
    return results;

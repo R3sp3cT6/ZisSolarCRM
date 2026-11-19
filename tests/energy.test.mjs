@@ -2,6 +2,57 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {slotsForDay,rangeFor,validDate,salePrice,revenue,validateReadings,parseMemo,localDate} from '../lib/energy.ts';
 import {toMwh,formatMwh,energyReportCsv} from '../lib/energy-report.ts';
+import {buildDashboard} from '../lib/dashboard.ts';
+
+void test('incomplete Huawei reports retain hourly energy per field and per date across dashboard periods', () => {
+ const now=Date.parse('2026-06-01T10:00:00Z');
+ const dates=['2026-04-01','2026-05-01','2026-05-02','2026-06-01'];
+ const readings=dates.map(day=>({
+  start:day+'T06:00:00.000Z', production_kwh:40, export_kwh:30, power_kw:null,
+  source:'meter', observed_at:day+'T07:00:00.000Z', updated_at:day+'T07:00:00.000Z',
+ }));
+ const report=(kind,period,rows)=>({kind,period,payload:JSON.stringify(rows),updated_at:new Date(now).toISOString()});
+ const snapshot={
+  owner:'owner',plant:null,configured:true,syncs:[],savedAt:new Date(now).toISOString(),readings,
+  prices:readings.map((r,i)=>({start:r.start,market_date:dates[i],eur_cents:10000,fetched_at:r.start})),
+  reports:[
+   report('day','2026-05',[{key:'2026-05-01',productionKwh:100,exportKwh:null},{key:'2026-05-03',productionKwh:null,exportKwh:10}]),
+   report('month','2026',[{key:'2026-04',productionKwh:0,exportKwh:0},{key:'2026-05',productionKwh:null,exportKwh:85}]),
+  ],
+  fusionState:{live:{day:'2026-06-01',dayProductionKwh:12,dayExportKwh:null,monthProductionKwh:15}},
+ };
+ const dashboard=(day,period)=>buildDashboard(snapshot,day,period,undefined,now);
+ const values=data=>[data.productionKwh,data.exportKwh];
+ const may=dashboard('2026-05-01','month');
+ assert.deepEqual(values(may.totals),[140,70]);
+ assert.deepEqual(may.chart.map(values),[[100,30],[40,30],[null,10]]);
+ assert.equal(may.productionSource,'Комбинирани мерења');
+ assert.equal(may.totals.revenue,2*revenue(30,100,'2026-05-01'));
+ const onlyExport=dashboard('2026-05-03','day');
+ assert.deepEqual(values(onlyExport.totals),[null,10]);
+ assert.equal(onlyExport.totals.revenue,null);
+ const june=dashboard('2026-06-01','month');
+ assert.deepEqual(values(june.totals),[12,30]);
+ assert.deepEqual(june.chart.map(values),[[12,30]]);
+ const year=dashboard('2026-06-01','year');
+ assert.deepEqual(year.chart.map(values),[[0,0],[140,85],[15,30]]);
+ assert.deepEqual(values(year.totals),[155,115]);
+ assert.equal(year.totals.revenue,4*revenue(30,100,'2026-06-01'));
+ assert.deepEqual(values(buildDashboard(snapshot,'2026-05-01','hour',readings[1].start,now).totals),[40,30]);
+});
+
+void test('a retained counter from yesterday survives until a final report supplies each field', () => {
+ const now=Date.parse('2026-04-05T06:20:00Z'),day='2026-04-04';
+ const base={owner:'owner',plant:null,configured:true,syncs:[],savedAt:new Date(now).toISOString(),prices:[],readings:[],reports:[],
+  fusionState:{live:{day,dayProductionKwh:50,dayExportKwh:40,monthProductionKwh:null}}};
+ const get=()=>buildDashboard(base,day,'day',undefined,now);
+ assert.equal(get().totals.productionKwh,50);
+ assert.equal(get().productionSource,'Huawei');
+ base.reports.push({kind:'day',period:'2026-04',updated_at:base.savedAt,payload:JSON.stringify([{key:day,productionKwh:75,exportKwh:null}])});
+ assert.equal(get().totals.productionKwh,75);
+ assert.equal(get().totals.exportKwh,40);
+ assert.equal(get().productionSource,'Huawei извештај');
+});
 
 test('MWh display uses two decimals while conversion retains source precision',()=>{
  assert.equal(toMwh(1000),1);assert.equal(toMwh(627.17),0.62717);

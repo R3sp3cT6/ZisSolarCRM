@@ -15,7 +15,7 @@ function message(item:RefreshItem){
   case 'pending':return t('Цените сè уште не се објавени.');
   case 'busy':return t('Веќе се преземаат податоци. Обидете се повторно наскоро.');
   case 'unconfigured':return t('Huawei поврзувањето не е конфигурирано.');
-  default:return t('Преземањето не заврши целосно. Обидете се повторно.');
+  default:return t(item.message??'Преземањето не заврши целосно. Обидете се повторно.');
  }
 }
 export function ManualRefreshFeedback({result,onDismiss}:{result:ManualRefreshResult;onDismiss:()=>void}){

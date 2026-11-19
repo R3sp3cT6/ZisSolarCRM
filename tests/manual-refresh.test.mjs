@@ -79,6 +79,14 @@ test('independent source failures still allow the other collectors to run, witho
  assert.deepEqual(result.items.map(item=>item.status),['error','error','updated']);
  assert.ok(!JSON.stringify(result).includes('private'));
 });
+void test('manual feedback identifies upstream timeouts and sanitizes stored legacy failures',async()=>{
+ fusion={configured:true,updated:0,error:'Huawei не одговори навреме.'};
+ memoErrors['2026-09-10']='MEMO не одговори навреме.';
+ memoErrors['2026-09-11']='unexpected private storage detail';
+ const {items}=await (await handleManualRefresh(request(),now)).json();
+ assert.deepEqual(items.map(item=>item.status),['error','error','error']);
+ assert.deepEqual(items.map(item=>item.message),['Huawei не одговори навреме.','MEMO не одговори навреме.','Освежувањето не успеа.']);
+});
 test('failed cache publication and concurrent plant work are not reported as success',async()=>{
  failPublication=true;
  let result=await (await handleManualRefresh(request({source:'market',date:'2026-09-10'}),now)).json();

@@ -1,9 +1,6 @@
-import {getLocale} from './language';
+import {getLanguage} from './language';
+import {formatNumber} from './number-format';
 import {convertMoney,getCurrency} from './currency';
-const energyFormat = () => new Intl.NumberFormat(getLocale(), {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
 
 const csvFormat = new Intl.NumberFormat('en-US', {
   useGrouping: false,
@@ -17,8 +14,7 @@ export function toMwh(kwh: number | null | undefined) {
 }
 
 export function formatMwh(kwh: number | null | undefined) {
-  const mwh = toMwh(kwh);
-  return mwh === null ? '—' : energyFormat().format(mwh);
+  return formatNumber(toMwh(kwh), 2, getLanguage());
 }
 
 type ReportRow = {

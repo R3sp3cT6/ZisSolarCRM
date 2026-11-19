@@ -1,5 +1,18 @@
 # ZIS Solar — project continuity
 
+## Local application review · 19 November 2026
+
+The working copy in `ZisSloarApp` started from upstream `9965288`. All changes in this review are local. Production Huawei, Neon and Redis records were outside the verification.
+
+- The dashboard localizes timeouts from Huawei and MEMO, including old error strings in saved snapshots. A saved-data notice depends on the selected view having data. A slow refresh reloads the current selection when it finishes.
+- Production and export are reconciled separately for each day and month. Missing report fields fall back to measured energy. Revenue still uses each hour's metered export and contract price.
+- Saving forecast settings keeps the latest issued forecast available when recalculation fails. Login handles offline and unreadable responses. The profile link in user administration opens the profile, and the login and sidebar use a smaller transparent logo.
+- Chromium displayed a decimal point for Macedonian MWh values at both 390 px and 1280 px. The energy cards and chart now use the same explicit separators as the revenue cards.
+- The optimized Next.js build and TypeScript check passed. Local Chrome verification with synthetic data covered both widths, date changes during a delayed refresh, missing prices, manual refresh, MK/EN, EUR/MKD, archive CSV download, forecast retry, plant, users and settings. No uncaught page errors or horizontal page overflow were observed in those checks. Full-repository lint still reports outstanding findings.
+- The default suite passed 234 tests on Node 24.22.3. The site-learning, local MOS and near-zero persistence suites passed 14 additional JavaScript tests. The three Python research suites passed 14 tests using synthetic inputs. MEMO published 205.50 EUR/MWh for 07:00–08:00 in Resen on 19 November. The provider responsible for the timeout in the screenshot is unknown. [MEMO hourly market data](https://dam-data.memo.mk/index.php?action=auction-by-hour&lang=en)
+
+## Previous deployment record
+
 Last verified: **13 October 2026, 11:05 Resen (09:05 UTC)**. Timezone/DST fixes deployed and verified; evidence saved to SQL with exact readback. This section supersedes older release/timestamp notes where they differ. Credentials and sessions must never be recorded here.
 
 ## Timezone audit — deployed and verified

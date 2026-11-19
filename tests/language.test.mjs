@@ -2,6 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {translate,t,setLanguage,getLocale,subscribeLanguage} from '../lib/language.ts';
 import {formatMwh,energyReportCsv} from '../lib/energy-report.ts';
+import {refreshErrorMessage} from '../lib/refresh-error.ts';
+void test('stored and browser refresh failures have safe messages in both languages',()=>{
+ const legacy='The operation was aborted due to timeout';
+ const samples=[
+  [legacy,'Освежувањето не заврши навреме.','The refresh timed out.'],
+  [new TypeError('Load failed'),'Врската не успеа. Обидете се повторно.','Could not connect. Try again.'],
+  [Error('unexpected internal detail'),'Освежувањето не успеа.','Refresh failed.'],
+  ['Премногу освежувања. Обидете се подоцна.','Премногу освежувања. Обидете се подоцна.','Too many refresh requests. Try again later.']
+ ];
+ for(const [error,mk,en] of samples){
+  const message=refreshErrorMessage(error);
+  assert.equal(translate(message,'mk'),mk);assert.equal(translate(message,'en'),en);
+ }
+});
 test('UI messages and dynamic counts translate without changing measured values',()=>{
  assert.equal(translate('Пресметан приход','en'),'Calculated revenue');
  assert.equal(translate('14 пресметани часови','en'),'14 calculated hours');

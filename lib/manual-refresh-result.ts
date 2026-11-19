@@ -6,5 +6,6 @@ export type RefreshItem = {
  updated: number;
  lastSuccess?: string | null;
  productionThrough?: string | null;
+ message?: string;
 };
 export type ManualRefreshResult = {source: RefreshSource; items: RefreshItem[]};

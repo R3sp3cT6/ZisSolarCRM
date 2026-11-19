@@ -94,7 +94,7 @@ start,production_kwh,export_kwh
 - Vercel Cron: https://vercel.com/docs/cron-jobs/manage-cron-jobs
 - Neon driver: https://neon.com/docs/serverless/serverless-driver
 
-Транспарентното лого од сопственикот е во `public/zis-solar-logo-transparent.png`. Во најавата и страничното мени се прикажува целосно, во оригиналните пропорции, без отсекување или бела подлога. Истата датотека се користи и како икона на страницата.
+Оригиналното транспарентно лого е во `public/zis-solar-logo-transparent.png`. Најавата и страничното мени ја користат помалата верзија `public/zis-solar-logo-display.webp` во истите пропорции. За иконата на страницата и за известувањата се користи `public/zis-app-icon-192.png`.
 
 ### Проверка на целосноста на историјата
 
