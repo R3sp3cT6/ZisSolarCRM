@@ -11,14 +11,14 @@ if (!validDate(first) || process.argv.length !== 3)
   throw Error('Supply one delivery month in YYYY-MM format.');
 const next = new Date(first + 'T12:00:00Z');
 next.setUTCMonth(next.getUTCMonth() + 1);
-const owner =
-  process.env.FUSIONSOLAR_OWNER ??
-  (
-    await db()
-      .prepare("SELECT owner FROM plants WHERE name='ZIS Solar'")
-      .first()
-  )?.owner;
-if (!owner) throw Error('Plant owner is unavailable.');
+let owner = process.env.FUSIONSOLAR_OWNER;
+if (!owner?.trim()) {
+  const { results } = await db()
+    .prepare("SELECT owner FROM plants WHERE name='ZIS Solar' LIMIT 2")
+    .all();
+  if (results.length !== 1) throw Error('Expected exactly one ZIS Solar plant.');
+  owner = results[0].owner;
+}
 const rows = await readEveningOutcomes(
   owner,
   first,
