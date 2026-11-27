@@ -2,6 +2,8 @@
 
 ## Production release and real-data verification · 27 November 2026
 
+Final production application commit `6807661` includes the monthly scoring command fix. At 21:04 Resen, Vercel resolved the main domain to READY deployment `dpl_7Q9UAuKnT145VeJ9e5tKj7SLV31f`. Login and private API checks returned 200 and 401 respectively. A final read-only SQL comparison reproduced the scores below. In an isolated copy of the 07:00 local reading (4.70 kWh production), marking only its export partial kept all 12 paired hours and the 44.2982% daily WAPE. [Final deployment](https://vercel.com/ilijas-projects-526973e6/zissolar/7Q9UAuKnT145VeJ9e5tKj7SLV31f)
+
 Release `42ed840` reached READY on Vercel and served [ZIS Solar](https://zissolar.vercel.app). The preceding production deployment was the 19 November release. The 21:00 Resen scheduled invocation of `/api/push/check` returned HTTP 200 in 3.589 s on the new deployment. Login returned 200 and private dashboard/forecast requests without a session returned 401. [Deployment details](https://vercel.com/ilijas-projects-526973e6/zissolar/HeVNnUPPGPfPwTf2Fno15Mffiior)
 
 - At 21:00 Resen the production-cache dashboard calculation agreed with an independent read of the final production and day-ahead forecast records. For 27 November, 12 paired hours gave 244.36 kWh actual, 221.1434 kWh predicted and 44.2982% WAPE. November to date had 341 paired hours (297 contributing to the error), 39,989.32 kWh actual, 49,610.8557 kWh predicted and 51.6215% WAPE. The earlier 20:57 SQL check had 644 completed intervals with an issued forecast, including 302 zero-export intervals with unknown production. Unknowns stayed out of scoring. There were no completed final-production/partial-export rows in that snapshot.
