@@ -2,6 +2,8 @@
 
 ## Issued parallel trial and November satellite archive · 27 November 2026
 
+Application commit `e6fce94` reached READY on [the production deployment](https://vercel.com/ilijas-projects-526973e6/zissolar/5wpi71i1sJ6E6G3iwzhTCPfezfEv) and the main ZIS Solar domain. The Vercel project returned the forecast and satellite cron definitions for that deployment ID. Login returned 200 and the private forecast, forecast cron and satellite cron returned 401 to anonymous requests. The 21:39 Resen read of genuine November trials found zero paired hours and reproduced 51.62145% WAPE on all 341 official measured hours. The next scheduled eligible issue is 28 November at 08:20 Resen for 29 November. There were 251 passing default tests and 14 additional passing forecasting tests. TypeScript passed.
+
 The day-ahead forecast now archives two shadow series alongside the official v3.2 series in the issuing transaction. The hour-only and low-cloud candidates use the exact same 14-day fits as the previous diagnostic. The read-only monthly scorer distinguishes replayed dates from timely archived forecasts. See [operating and scoring commands](docs/parallel-calibration.md).
 
 - The implemented runtime code reproduced all 341 measured hours for 1–27 November. The official hourly WAPE was 51.62145% (20,643.07 kWh). Hour-only was 47.92882% (19,166.41 kWh); hour plus low cloud was 46.88939% (18,750.75 kWh). The most recent seven dates favored hour-only. An isolated PostgreSQL run using real frozen inputs reproduced all 24 official forecasts, stored both variants with the same official ID, deduplicated a retry and excluded late or unmeasured outcomes.
