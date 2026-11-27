@@ -1,4 +1,4 @@
-import {slotsForDay} from './energy';
+import {hoursInPlantDay} from './energy';
 
 export type DayCoverage = {day:string;hours:number;production:number;exported:number;priced:number};
 export function historyDays(from:string,today:string){
@@ -11,7 +11,7 @@ export function summarizeHistory(from:string,today:string,groups:DayCoverage[],d
   let expectedHours=0,hours=0,production=0,exported=0,priced=0,completeDays=0,dailyDays=0;
   const missingDays:string[]=[];
   for(const day of days){
-    const expected=slotsForDay(day).length,g=byDay.get(day);expectedHours+=expected;
+    const expected=hoursInPlantDay(day),g=byDay.get(day);expectedHours+=expected;
     hours+=Number(g?.hours??0);production+=Number(g?.production??0);exported+=Number(g?.exported??0);priced+=Number(g?.priced??0);
     if(daily.has(day))dailyDays++;
     if(g&&Number(g.hours)===expected&&Number(g.production)===expected&&Number(g.exported)===expected&&Number(g.priced)===expected)completeDays++;else missingDays.push(day);

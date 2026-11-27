@@ -75,6 +75,10 @@ mock.module('../db/index.ts', {
               if (dbFailure) throw Error('private database secret');
               if (calculationFailure && sql.includes('AND run_key=?'))
                 throw Error('calculation interrupted');
+              if (sql.startsWith('INSERT INTO forecast_settings')) {
+                config = JSON.parse(args[1]);
+                return { config };
+              }
               if (sql.includes('forecast_settings'))
                 return config ? { config } : null;
               if (sql.includes('SELECT count')) return { hours: 0, mae: null };
@@ -87,8 +91,6 @@ mock.module('../db/index.ts', {
               if (dbFailure) throw Error('private database secret');
               if (sql.startsWith('INSERT INTO forecast_runs'))
                 records.push(JSON.parse(args[5]));
-              if (sql.startsWith('INSERT INTO forecast_settings'))
-                config = JSON.parse(args[1]);
             },
           };
         },
@@ -196,6 +198,18 @@ await test('request owner is ignored, SQL binds assigned plant, and repeated run
   assert.equal(cache.owner, 'assigned');
   assert.equal(gridCalls, 1);
 });
+await test('forecast refresh archives evening trial inputs separately and SQL stamps the real recording time', async () => {
+  config = { ...defaultForecastConfig(), acKw: 875 };
+  await runForecast('assigned', new Date('2026-10-24T18:00:00Z'));
+  const insert = queries.find(([sql]) => sql.startsWith('INSERT INTO forecast_runs'));
+  const archive = JSON.parse(insert[7]);
+  assert.match(insert[0], /'recordedAt',clock_timestamp\(\)/);
+  assert.equal(archive.eveningCalibration.controlId, records[0].id);
+  assert.equal(archive.eveningCalibration.date, '2026-10-25');
+  assert.equal(archive.eveningCalibration.hours.length, 25);
+  assert.ok(archive.eveningCalibration.hours.every((h) => h.controlKwh === null && h.candidateKwh === null));
+  assert.equal('eveningCalibration' in records[0], false);
+});
 await test('invalid settings, limits and locks return actionable status codes', async () => {
   assert.equal(
     (await handleForecastPost(req({ action: 'configure', config: {} }))).status,
@@ -232,6 +246,22 @@ await test('changing settings preserves the last forecast when the new calculati
   assert.equal(view.config.lossPercent, 15);
   assert.deepEqual(view.forecast, previous.forecast);
   assert.notEqual(view.config.version, view.forecast.config.version);
+});
+
+await test('resaving identical plant settings preserves the calibration version and forecast run', async () => {
+  const initial = { ...defaultForecastConfig(), acKw: 625, version: 'issued-config' };
+  config = initial;
+  const previous = await runForecast('assigned');
+  const result = await handleForecastPost(req({
+    action: 'configure',
+    config: { ...initial, version: 'client-supplied' },
+  }));
+  assert.equal(result.status, 200);
+  const view = await result.json();
+  assert.equal(view.config.version, initial.version);
+  assert.equal(view.forecast.id, previous.forecast.id);
+  assert.equal(records.length, 1);
+  assert.equal(queries.some(([sql]) => sql.startsWith('INSERT INTO forecast_settings')), false);
 });
 await test('cron is authenticated and exits before SQL outside local schedule in both seasons', async () => {
   process.env.CRON_SECRET = 'test-cron';

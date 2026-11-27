@@ -249,17 +249,32 @@ export function reconstructDay(
   };
 }
 
+type ProductionMeasurement = {
+  start: string;
+  productionKwh: number | null;
+  productionPartial?: boolean;
+  partial?: boolean;
+};
+
+export function hasFinalProduction(
+  row: ProductionMeasurement,
+): row is ProductionMeasurement & { productionKwh: number } {
+  return (
+    !(row.productionPartial ?? row.partial) &&
+    row.productionKwh !== null &&
+    Number.isFinite(row.productionKwh) &&
+    row.productionKwh >= 0
+  );
+}
+
 export function backtestScores(
-  rows: { start: string; productionKwh: number | null; partial?: boolean }[],
+  rows: ProductionMeasurement[],
   hours: Pick<BacktestHour, 'start' | 'productionKwh'>[],
 ) {
   const predictions = new Map(hours.map((h) => [h.start, h.productionKwh]));
   const pairs = rows.flatMap((r) => {
     const pred = predictions.get(r.start);
-    return !r.partial &&
-      r.productionKwh !== null &&
-      Number.isFinite(r.productionKwh) &&
-      r.productionKwh >= 0 &&
+    return hasFinalProduction(r) &&
       pred != null &&
       Number.isFinite(pred) &&
       pred >= 0 &&

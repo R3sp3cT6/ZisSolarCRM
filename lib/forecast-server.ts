@@ -24,6 +24,7 @@ import { readContracts } from './contracts-server';
 import { contractFor, contractScheduleVersion } from './contracts';
 import { revalueForecast } from './forecast-model';
 import { loadHourlyCalibration } from './forecast-hourly-calibration-server';
+import { makeEveningCandidate, readEveningBaselines } from './forecast-evening-calibration';
 
 export type ForecastView = {
   owner: string;
@@ -184,6 +185,7 @@ export async function runForecast(owner: string, now = new Date()) {
         measuredScore,
         hourly,
         gridOutages,
+        eveningBaselines,
       ] = await Promise.all([
         db()
           .prepare(
@@ -209,6 +211,7 @@ export async function runForecast(owner: string, now = new Date()) {
         productionScore(owner, now, config.version),
         loadHourlyCalibration(owner, config, now),
         fetchGridOutages(),
+        readEveningBaselines(owner, config, now),
       ]);
       const prices = priceResult.results,
         readings = readingResult.results;
@@ -295,6 +298,7 @@ export async function runForecast(owner: string, now = new Date()) {
         calibration: calculated.calibration,
         hourlyCalibration: hourly.calibration,
         hourlyCalibrationInputs: hourly.inputs,
+        eveningCalibration: makeEveningCandidate(payload, eveningBaselines, hourly.inputs?.revisions ?? null),
         // Archive only until this plant's feeder and operating policy are confirmed.
         gridOutages,
         availabilityCandidate:
@@ -311,7 +315,7 @@ export async function runForecast(owner: string, now = new Date()) {
       };
       await db()
         .prepare(
-          'INSERT INTO forecast_runs(id,owner,run_key,issued_at,model_version,payload,inputs) VALUES (?,?,?,?,?,?::jsonb,?::jsonb) ON CONFLICT(owner,run_key) DO NOTHING',
+          "INSERT INTO forecast_runs(id,owner,run_key,issued_at,model_version,payload,inputs) VALUES (?,?,?,?,?,?::jsonb,?::jsonb || jsonb_build_object('recordedAt',clock_timestamp())) ON CONFLICT(owner,run_key) DO NOTHING",
         )
         .bind(
           payload.id,
@@ -392,16 +396,30 @@ export async function handleForecastPost(request: Request) {
       const saved = await withCacheLock(
         key(user.plantOwner),
         async () => {
-          const forecast = await loadLatestForecast(user.plantOwner);
-          await db()
-            .prepare(
-              'INSERT INTO forecast_settings(owner,config) VALUES (?,?::jsonb) ON CONFLICT(owner) DO UPDATE SET config=excluded.config,updated_at=now()',
-            )
-            .bind(user.plantOwner, JSON.stringify(next))
-            .run();
+          const [forecast, current] = await Promise.all([
+            loadLatestForecast(user.plantOwner),
+            loadConfig(user.plantOwner),
+          ]);
+          let effective = current;
+          const changed = Object.entries(next).some(
+            ([key, value]) =>
+              key !== 'version' && current[key as keyof ForecastConfig] !== value,
+          );
+          if (changed) {
+            // A second writer can save the same values while Redis is unavailable.
+            const stored = await db()
+              .prepare(`INSERT INTO forecast_settings(owner,config)
+              VALUES (?,?::jsonb) ON CONFLICT(owner) DO UPDATE
+              SET config=excluded.config, updated_at=now()
+              WHERE (forecast_settings.config - 'version') IS DISTINCT FROM (excluded.config - 'version')
+              RETURNING config`)
+              .bind(user.plantOwner, JSON.stringify(next))
+              .first<{ config: ForecastConfig }>();
+            effective = stored?.config ?? (await loadConfig(user.plantOwner));
+          }
           await cacheWrite(
             key(user.plantOwner),
-            { owner: user.plantOwner, config: next, forecast },
+            { owner: user.plantOwner, config: effective, forecast },
             7 * 86400,
           );
         },

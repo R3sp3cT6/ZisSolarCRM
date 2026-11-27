@@ -17,6 +17,21 @@ export function slotsForDay(day:string){
  slots.push({start,end:new Date(Date.parse(start)+3600000).toISOString(),hour:localHour(start),label});}
  return slots;
 }
+// Only the day length is shared. Callers that need slot objects get fresh ones.
+const dayHourCounts = new Map<string, number>();
+const maxCachedDays = 4096;
+
+export function hoursInPlantDay(day: string): number {
+  const cached = dayHourCounts.get(day);
+  if (cached !== undefined) return cached;
+
+  const count = slotsForDay(day).length;
+  if (dayHourCounts.size >= maxCachedDays) {
+    dayHourCounts.delete(dayHourCounts.keys().next().value!);
+  }
+  dayHourCounts.set(day, count);
+  return count;
+}
 export type Period='hour'|'day'|'month'|'year';
 export function rangeFor(day:string,period:Period,hour?:string){
  if(!validDate(day)||!['hour','day','month','year'].includes(period))throw new Error('Невалиден период.');

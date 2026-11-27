@@ -12,6 +12,27 @@ import {recordLiveTrial,recordHistoricalTrial} from './forecast-trial-live';
 const HOUR=3600000,DAY=24*HOUR;
 export function fusionConfigured(){return !!(env.FUSIONSOLAR_USERNAME&&env.FUSIONSOLAR_PASSWORD&&env.FUSIONSOLAR_OWNER);}
 export function fusionOwner(){return env.FUSIONSOLAR_OWNER;}
+
+export async function saveFusionReport(owner:string,kind:'day'|'month',requestedDay:string,input:unknown){
+ const values=parseFusionReport(input,kind,requestedDay);
+ const period=requestedDay.slice(0,kind==='day'?7:4);
+ // Merge against the locked row. Independent corrections for the same period
+ // can arrive concurrently, and a missing field carries no new measurement.
+ await db().prepare(`
+  INSERT INTO fusion_reports (owner,kind,period,payload,updated_at) VALUES (?,?,?,?,?)
+  ON CONFLICT (owner,kind,period) DO UPDATE SET updated_at=excluded.updated_at, payload=(
+   SELECT COALESCE(jsonb_agg(jsonb_build_object(
+    'key',key,
+    'productionKwh',COALESCE(incoming."productionKwh",saved."productionKwh"),
+    'exportKwh',COALESCE(incoming."exportKwh",saved."exportKwh")
+   ) ORDER BY key),'[]'::jsonb)::text
+   FROM jsonb_to_recordset(fusion_reports.payload::jsonb)
+    AS saved(key text,"productionKwh" numeric,"exportKwh" numeric)
+   FULL JOIN jsonb_to_recordset(excluded.payload::jsonb)
+    AS incoming(key text,"productionKwh" numeric,"exportKwh" numeric) USING (key)
+  )`).bind(owner,kind,period,JSON.stringify(values),new Date().toISOString()).run();
+}
+
 export async function syncFusionDirect(owner:string,requestedDay=localDate(),options:{active?:boolean;daily?:boolean;evening?:boolean;manual?:boolean}={}){
  if(!fusionConfigured())return {configured:false,updated:0,error:null};
  if(owner!==fusionOwner())throw new Error('Оваа централа е поврзана со профилот на сопственикот.');
@@ -30,7 +51,7 @@ export async function syncFusionDirect(owner:string,requestedDay=localDate(),opt
  const state:State=cachedState&&Date.parse(cachedState.lastAttempt??'')>=Date.parse(storedState.lastAttempt??'1970-01-01')?cachedState:storedState;state.calls??={};state.lastAttempt=new Date(started).toISOString();let updated=0;const errors:string[]=[];
  const previousSuccess=state.lastSuccess;
  const persist=async()=>{await cacheWrite('fusion:'+owner,state);return connection.prepare('UPDATE fusion_state SET state=? WHERE owner=? AND lock_token=?').bind(JSON.stringify(state),owner,lock).run();};
- const api=fusionClient(owner,state,persist);const {available,reserve,call}=api;
+ const api=fusionClient(owner,state,persist);const {available,call}=api;
  async function attempt(work:()=>Promise<void>){try{await work();}catch(error){errors.push(refreshErrorMessage(error));}}
  async function hours(day:string){
   const prior=await connection.prepare("SELECT payload,updated_at FROM fusion_reports WHERE owner=? AND kind='hour' AND period=?").bind(owner,day).first<{payload:string;updated_at:string}>();
@@ -70,14 +91,14 @@ export async function syncFusionDirect(owner:string,requestedDay=localDate(),opt
    const period=requestedDay.slice(0,7);const stored=await connection.prepare("SELECT updated_at FROM fusion_reports WHERE owner=? AND kind='day' AND period=?").bind(owner,period).first<{updated_at:string}>();
    if(!stored||Date.now()-Date.parse(stored.updated_at)>(period===localDate().slice(0,7)?6*HOUR:30*DAY)){
     if(!available('/thirdData/getKpiStationDay',60000,24))return;
-    const values=parseFusionReport(await call('/thirdData/getKpiStationDay',{stationCodes:FUSION_STATION,collectTime:Date.parse(requestedDay+'T12:00:00Z')},60000,24),'day',requestedDay);
-    await connection.prepare("INSERT INTO fusion_reports (owner,kind,period,payload,updated_at) VALUES (?,'day',?,?,?) ON CONFLICT(owner,kind,period) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at").bind(owner,period,JSON.stringify(values),new Date().toISOString()).run();
+    const values=await call('/thirdData/getKpiStationDay',{stationCodes:FUSION_STATION,collectTime:Date.parse(requestedDay+'T12:00:00Z')},60000,24);
+    await saveFusionReport(owner,'day',requestedDay,values);
    }
    const year=requestedDay.slice(0,4);const yearly=await connection.prepare("SELECT updated_at FROM fusion_reports WHERE owner=? AND kind='month' AND period=?").bind(owner,year).first<{updated_at:string}>();
    if(!yearly||Date.now()-Date.parse(yearly.updated_at)>6*HOUR){
     if(!available('/thirdData/getKpiStationMonth',60000,24))return;
-    const values=parseFusionReport(await call('/thirdData/getKpiStationMonth',{stationCodes:FUSION_STATION,collectTime:Date.parse(requestedDay+'T12:00:00Z')},60000,24),'month',requestedDay);
-    await connection.prepare("INSERT INTO fusion_reports (owner,kind,period,payload,updated_at) VALUES (?,'month',?,?,?) ON CONFLICT(owner,kind,period) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at").bind(owner,year,JSON.stringify(values),new Date().toISOString()).run();
+    const values=await call('/thirdData/getKpiStationMonth',{stationCodes:FUSION_STATION,collectTime:Date.parse(requestedDay+'T12:00:00Z')},60000,24);
+    await saveFusionReport(owner,'month',requestedDay,values);
    }
   });
   await attempt(async()=>{
@@ -94,8 +115,8 @@ export async function syncFusionDirect(owner:string,requestedDay=localDate(),opt
    });
    if(!missing)return;
    const date=missing+'-15';
-   const values=parseFusionReport(await call('/thirdData/getKpiStationDay',{stationCodes:FUSION_STATION,collectTime:Date.parse(date+'T12:00:00Z')},60000,24),'day',date);
-   await connection.prepare("INSERT INTO fusion_reports (owner,kind,period,payload,updated_at) VALUES (?,'day',?,?,?) ON CONFLICT(owner,kind,period) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at").bind(owner,missing,JSON.stringify(values),new Date().toISOString()).run();
+   const values=await call('/thirdData/getKpiStationDay',{stationCodes:FUSION_STATION,collectTime:Date.parse(date+'T12:00:00Z')},60000,24);
+   await saveFusionReport(owner,'day',date,values);
   });
   await attempt(async()=>{
    if(!available('/thirdData/getKpiStationHour',60000,24))return;

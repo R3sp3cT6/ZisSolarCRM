@@ -1,6 +1,6 @@
 import {summarizeHistory,type DayCoverage} from './history-coverage';
 import {refreshErrorMessage} from './refresh-error';
-import {contractFor,CONTRACT_SCHEDULE,type ContractTerms,rangeFor,slotsForDay,localDate,hourLabel,salePrice,revenue,type Period} from './energy';
+import {contractFor,CONTRACT_SCHEDULE,type ContractTerms,rangeFor,slotsForDay,hoursInPlantDay,localDate,hourLabel,salePrice,revenue,type Period} from './energy';
 import {FUSION_GRID_DATE,type parseFusionLive} from './fusionsolar';
 import {readingCoverage,retainLiveHours,type LiveHour} from './fusion-telemetry';
 export type DbReading={start:string;production_kwh:number|null;export_kwh:number|null;power_kw:number|null;observed_at:string;source:string;updated_at:string};
@@ -83,7 +83,7 @@ export function buildDashboard(snapshot:DashboardSnapshot,day:string,period:Peri
  const readingMap=new Map(readingsResult.results.map(r=>[r.start,r]));const priceMap=new Map(pricesResult.results.map(r=>[r.start,r]));
  // Retained partial energy does not expire like instantaneous power. Completed
  // archive fields always supersede it, and it never becomes a final reading.
- const partialStarts=new Set<string>();
+ const partialFields=new Map<string,{production:boolean;exported:boolean}>();
  const partialHours=retainLiveHours(fusionState.partialHours??[],fusionState.liveHour?[fusionState.liveHour]:[],now);
  for(const liveHour of partialHours){
   const start=liveHour.start;if(start<from||start>=to)continue;
@@ -92,12 +92,18 @@ export function buildDashboard(snapshot:DashboardSnapshot,day:string,period:Peri
   const production=acceptPartial(liveHour.productionKwh,prior?.production_kwh,liveHour.productionObservedAt??liveHour.observedAt);
   const exported=acceptPartial(liveHour.exportKwh,prior?.export_kwh,liveHour.exportObservedAt??liveHour.observedAt);
   if(!production&&!exported)continue;
-  partialStarts.add(start);
+  partialFields.set(start,{production,exported});
   readingMap.set(start,{start,production_kwh:production?liveHour.productionKwh:prior?.production_kwh??null,export_kwh:exported?liveHour.exportKwh:prior?.export_kwh??null,power_kw:prior?.power_kw??null,observed_at:liveHour.observedAt,source:'Huawei FusionSolar · partial counters',updated_at:liveHour.observedAt});
  }
  const allStarts=[...new Set([...readingMap.keys(),...priceMap.keys()])].sort();
- const rows=allStarts.map(start=>{const r=readingMap.get(start);const p=priceMap.get(start);const memo=p?p.eur_cents/100:null;return {start,contractVersion:contractFor(start,contracts).version,productionKwh:r?.production_kwh??null,exportKwh:r?.export_kwh??null,memo,sale:memo===null?null:salePrice(memo,start,contracts),revenue:r?.export_kwh!=null&&memo!==null?revenue(r.export_kwh,memo,start,contracts):null,estimate:r&&r.production_kwh!==null&&r.export_kwh===null&&memo!==null?revenue(r.production_kwh,memo,start,contracts):null,source:r?.source??null,observedAt:r?.observed_at??null,priceFetchedAt:p?.fetched_at??null,partial:start===currentStart||partialStarts.has(start)};});
- const actual=rows.filter(r=>r.source!==null);const priced=actual.filter(r=>r.revenue!==null);const expectedFrom=fusion.configured?Math.max(Date.parse(from),Date.parse(slotsForDay(FUSION_GRID_DATE)[0].start)):Date.parse(from);const coverage=readingCoverage(actual.filter(r=>!r.partial).map(r=>r.start),new Date(expectedFrom).toISOString(),to,now);const expected=coverage.expected;
+ const rows=allStarts.map(start=>{
+  const r=readingMap.get(start), p=priceMap.get(start), memo=p?p.eur_cents/100:null;
+  const fields=partialFields.get(start);
+  const productionPartial=start===currentStart||fields?.production===true;
+  const exportPartial=start===currentStart||fields?.exported===true;
+  return {start,contractVersion:contractFor(start,contracts).version,productionKwh:r?.production_kwh??null,exportKwh:r?.export_kwh??null,memo,sale:memo===null?null:salePrice(memo,start,contracts),revenue:r?.export_kwh!=null&&memo!==null?revenue(r.export_kwh,memo,start,contracts):null,estimate:r&&r.production_kwh!==null&&r.export_kwh===null&&memo!==null?revenue(r.production_kwh,memo,start,contracts):null,source:r?.source??null,observedAt:r?.observed_at??null,priceFetchedAt:p?.fetched_at??null,productionPartial,exportPartial,partial:productionPartial||exportPartial};
+ });
+ const actual=rows.filter(r=>r.source!==null);const priced=actual.filter(r=>r.revenue!==null);const expectedFrom=fusion.configured?Math.max(Date.parse(from),Date.parse(slotsForDay(FUSION_GRID_DATE)[0].start)):Date.parse(from);const coverage=readingCoverage(readingsResult.results.map(r=>r.start),new Date(expectedFrom).toISOString(),to,now);const expected=coverage.expected;
  const dayEnergy=new Map<string,EnergyTotal>();
  const groups=new Map<string,{label:string;productionKwh:number|null;exportKwh:number|null;revenue:number|null;missingPrice:boolean;partial:boolean}>();
  for(const row of rows){
@@ -153,7 +159,7 @@ export function buildDashboard(snapshot:DashboardSnapshot,day:string,period:Peri
   }
  }
  const {productionSource,...energyTotals}=combined;
- const totals={...energyTotals,revenue:priced.length?priced.reduce((s,r)=>s+r.revenue!,0):null,estimate:actual.some(r=>r.estimate!==null)?actual.reduce((s,r)=>s+(r.estimate??0),0):null,readings:actual.length,priced:priced.length,expected,missing:coverage.missing,partial:actual.some(r=>r.partial),unpriced:actual.filter(r=>r.exportKwh!==null&&r.memo===null).length,unmetered:actual.filter(r=>r.exportKwh===null).length};
+ const totals={...energyTotals,revenue:priced.length?priced.reduce((s,r)=>s+r.revenue!,0):null,revenuePartial:priced.some(r=>r.exportPartial),estimate:actual.some(r=>r.estimate!==null)?actual.reduce((s,r)=>s+(r.estimate??0),0):null,readings:actual.length,priced:priced.length,expected,missing:coverage.missing,partial:actual.some(r=>r.partial),unpriced:actual.filter(r=>r.exportKwh!==null&&r.memo===null).length,unmetered:actual.filter(r=>r.exportKwh===null).length};
  const currentPower=live?.powerKw!=null?{kw:live.powerKw,observedAt:live.retrievedAt,stale:now-Date.parse(live.retrievedAt)>900000}:latest?{kw:latest.power_kw,observedAt:latest.observed_at,stale:now-Date.parse(latest.observed_at)>600000}:null;
- return {plant,day,period,productionDays,dailyRevenue:historyGroups.results.map(r=>({day:r.day,revenue:r.revenue===null?null:Number(r.revenue),partial:r.day>=localDate(new Date(now))||Number(r.priced)<slotsForDay(r.day).length})),range:{from,to},slots:slotsForDay(day),totals,rows,productionSource,fusion,chart:[...groups.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([key,g])=>({key,...g,revenue:g.missingPrice?null:g.revenue})),market:dayPricesResult.results.map(p=>({start:p.start,label:hourLabel(p.start),memo:p.eur_cents/100,sale:salePrice(p.eur_cents/100,p.start,contracts)})),currentPrice:currentPrice?{memo:currentPrice.eur_cents/100,sale:salePrice(currentPrice.eur_cents/100,currentStart,contracts),fetchedAt:currentPrice.fetched_at}:null,power:currentPower,sync,contract,contracts,periodContracts,generatedAt:new Date(now).toISOString()};
+ return {plant,day,period,productionDays,dailyRevenue:historyGroups.results.map(r=>({day:r.day,revenue:r.revenue===null?null:Number(r.revenue),partial:r.day>=today||Number(r.priced)<hoursInPlantDay(r.day)})),range:{from,to},slots:slotsForDay(day),totals,rows,productionSource,fusion,chart:[...groups.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([key,g])=>({key,...g,revenue:g.missingPrice?null:g.revenue})),market:dayPricesResult.results.map(p=>({start:p.start,label:hourLabel(p.start),memo:p.eur_cents/100,sale:salePrice(p.eur_cents/100,p.start,contracts)})),currentPrice:currentPrice?{memo:currentPrice.eur_cents/100,sale:salePrice(currentPrice.eur_cents/100,currentStart,contracts),fetchedAt:currentPrice.fetched_at}:null,power:currentPower,sync,contract,contracts,periodContracts,generatedAt:new Date(now).toISOString()};
 }

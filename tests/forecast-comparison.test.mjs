@@ -310,3 +310,43 @@ void test('retained incomplete past hours stay visible but never enter day-ahead
   assert.equal(result.forecastComparison.dayAheadScore.pairedHours,1);
   assert.equal(result.forecastComparison.dayAheadScore.wapePercent,20);
 });
+
+void test('a partial export preserves the WAPE and coverage of final production', () => {
+  const [first, second, third] = slotsForDay(day).slice(10, 13);
+  const snapshot = {
+    owner: 'owner', plant: null, prices: [], reports: [], syncs: [],
+    configured: true, savedAt: second.end, fusionState: {},
+    readings: [[first, 100, null], [second, 50, 40], [third, null, 30]]
+      .map(([slot, production, exported]) => ({
+        start: slot.start, production_kwh: production, export_kwh: exported,
+        power_kw: null, observed_at: slot.end, updated_at: slot.end, source: 'archive',
+      })),
+  };
+  const hours = [prediction(first.start, 150), prediction(second.start, 50), prediction(third.start, 90)];
+  const compare = () => attachForecastComparison(
+    buildDashboard(snapshot, day, 'day', undefined, Date.parse(third.end)),
+    { hours, dayAheadHours: hours },
+  );
+  const before = compare();
+  snapshot.fusionState.partialHours = [
+    { start: first.start, observedAt: first.start, productionKwh: null, exportKwh: 30 },
+    { start: third.start, observedAt: third.start, productionKwh: 90, exportKwh: null },
+  ];
+  const after = compare();
+  for (const result of [before, after]) {
+    const score = result.forecastComparison.dayAheadScore;
+    assert.equal(score.pairedHours, 2);
+    assert.equal(score.actualKwh, 150);
+    assert.equal(score.predictedKwh, 200);
+    assert.ok(Math.abs(score.wapePercent - 100 / 3) < 1e-10);
+    assert.equal(result.forecastComparison.evaluations[0].wapePercent, score.wapePercent);
+  }
+  assert.equal(after.totals.missing, before.totals.missing);
+  const produced = after.rows.find(r => r.start === first.start);
+  const exported = after.rows.find(r => r.start === third.start);
+  assert.equal(produced.partial, true);
+  assert.equal(produced.productionPartial, false);
+  assert.equal(produced.exportPartial, true);
+  assert.equal(exported.productionPartial, true);
+  assert.equal(exported.exportPartial, false);
+});

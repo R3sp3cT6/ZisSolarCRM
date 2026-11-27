@@ -2,7 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {summarizeHistory,nextHistoryDay} from '../lib/history-coverage.ts';
 import {hourlyReportCoverage} from '../lib/fusionsolar.ts';
-import {slotsForDay} from '../lib/energy.ts';
+import {hoursInPlantDay,slotsForDay} from '../lib/energy.ts';
+
+test('plant day counts keep the civil calendar across repeated lookups and clock changes',()=>{
+ const days=[['2026-03-29',23],['2026-10-25',25],['2026-11-27',24],['2028-02-29',24]];
+ for(let pass=0;pass<2;pass++){
+  for(const [day,expected] of days)assert.equal(hoursInPlantDay(day),expected);
+ }
+ assert.throws(()=>hoursInPlantDay('2026-02-29'));
+});
 test('history completeness requires every hour, production, export and MEMO price',()=>{
  const full={day:'2026-09-07',hours:24,production:24,exported:24,priced:24};
  assert.equal(summarizeHistory('2026-09-07','2026-09-08',[full],['2026-09-07']).complete,true);

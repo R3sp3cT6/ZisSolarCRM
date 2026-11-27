@@ -11,6 +11,10 @@ import {
   calibrateHourly,
   fitHourlyFactor,
 } from '../lib/forecast-hourly-calibration.ts';
+import {
+  makeEveningCandidate,
+  scoreEveningOutcomes,
+} from '../lib/forecast-evening-calibration.ts';
 
 function fixture(actualFactor = 0.8) {
   const predictions = [],
@@ -182,4 +186,106 @@ test('accepted correction affects only next-day GFS empirical hours and preserve
     hourlyCalibration: { status: 'accepted', factor: 0.8 },
   });
   assert.equal(fallback.days[0].productionKwh, base.days[0].productionKwh);
+});
+
+void test('evening candidate freezes a separate forecast on accepted eligible hours and respects cutoff, receipts and cap', () => {
+  const { predictions, revisions, now } = fixture(1.25);
+  const day = addDays(now.toISOString().slice(0, 10), 1);
+  const hours = slotsForDay(day)
+    .slice(10, 14)
+    .map((slot) => ({
+      start: slot.start,
+      productionKwh: 105,
+      baseProductionKwh: 100,
+      productionSource: 'weather-history',
+      weather: { irradianceKind: 'modeled-ghi' },
+    }));
+  hours[1].weather.irradianceKind = 'estimated-ghi';
+  hours[2].productionKwh = null;
+  hours[3].baseProductionKwh = null;
+  const payload = {
+    id: 'official',
+    version: 'weather-solar-v3.2',
+    issuedAt: now.toISOString(),
+    config: { acKw: 120 },
+    days: [{ date: day, hours }],
+  };
+  const original = structuredClone(payload);
+  const bases = predictions.map((p) => ({
+    ...p,
+    source: 'prospective',
+    runId: p.originAt,
+  }));
+  const lateRevisions = revisions.map((r) => ({
+    ...r,
+    productionKwh: 300,
+    observedAt: day + 'T10:00:00Z',
+  }));
+  const trial = makeEveningCandidate(payload, bases, [
+    ...revisions,
+    ...lateRevisions,
+  ]);
+  assert.equal(trial.controlId, 'official');
+  assert.equal(trial.baselineRunIds.length, 12);
+  assert.equal(trial.calibration.status, 'accepted');
+  assert.deepEqual(
+    trial.hours.map((h) => h.candidateKwh),
+    [120, 105, null, 105],
+  );
+  assert.deepEqual(payload, original);
+  for (const [history, measured, status] of [
+    [[], [], 'insufficient'],
+    [null, revisions, 'unavailable'],
+  ]) {
+    const fallback = makeEveningCandidate(payload, history, measured);
+    assert.equal(fallback.calibration.status, status);
+    assert.ok(fallback.hours.every((h) => h.candidateKwh === h.controlKwh));
+  }
+  assert.equal(
+    makeEveningCandidate(
+      { ...payload, issuedAt: '2026-10-03T18:00:00.001Z' },
+      bases,
+      revisions,
+    ),
+    null,
+  );
+  assert.equal(
+    makeEveningCandidate(
+      { ...payload, version: 'new-control' },
+      bases,
+      revisions,
+    ),
+    null,
+  );
+});
+
+void test('prospective evening score uses the same completed hours, including measured outage zeros', () => {
+  const date = '2026-10-25',
+    now = new Date('2026-10-25T07:30:00Z');
+  const rows = slotsForDay(date).map((s) => ({
+    date,
+    start: s.start,
+    actualKwh: null,
+    controlKwh: 10,
+    candidateKwh: 8,
+    hasCandidate: true,
+  }));
+  Object.assign(rows[2], { actualKwh: 5 }); // First 02:00
+  Object.assign(rows[3], { actualKwh: 0 }); // Repeated 02:00
+  Object.assign(rows[4], { actualKwh: 10, candidateKwh: null });
+  Object.assign(rows[5], { actualKwh: 12, hasCandidate: false });
+  Object.assign(rows[6], { actualKwh: 0, controlKwh: 0, candidateKwh: 0 });
+  Object.assign(rows.at(-1), { actualKwh: 1000 });
+  assert.deepEqual(scoreEveningOutcomes(rows, now), {
+    issuedDays: 1,
+    candidateDays: 1,
+    officialMeasuredHours: 5,
+    pairedHours: 3,
+    changedHours: 2,
+    actualKwh: 5,
+    controlWapePercent: 300,
+    candidateWapePercent: 220,
+  });
+  assert.equal(scoreEveningOutcomes([rows[3]], now).candidateWapePercent, null);
+  assert.equal(scoreEveningOutcomes([], now).controlWapePercent, null);
 });

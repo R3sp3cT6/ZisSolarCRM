@@ -3,6 +3,7 @@ import type { buildDashboard } from './dashboard';
 import {
   backtestOrigin,
   backtestScores,
+  hasFinalProduction,
   type BacktestPayload,
 } from './forecast-backtest';
 
@@ -201,9 +202,10 @@ export function attachForecastComparison(
       ...backtestScores(completedRows, hours),
     };
   });
-  const dayAheadHours = [
-    ...dayAheadForecasts(comparison.dayAheadHours ?? []).values(),
-  ].filter((h) => h.start >= data.range.from && h.start < data.range.to);
+  const dayAheadByStart = dayAheadForecasts(comparison.dayAheadHours ?? []);
+  const dayAheadHours = [...dayAheadByStart.values()].filter(
+    (h) => h.start >= data.range.from && h.start < data.range.to,
+  );
   const dayAheadScore = {
     kind: 'day-ahead' as const,
     availableHours: dayAheadHours.length,
@@ -218,12 +220,7 @@ export function attachForecastComparison(
       ),
     ),
     pairedHours: completedRows.filter(
-      (r) =>
-        !r.partial &&
-        r.productionKwh !== null &&
-        Number.isFinite(r.productionKwh) &&
-        r.productionKwh >= 0 &&
-        dayAheadHours.some((h) => h.start === r.start),
+      (r) => hasFinalProduction(r) && dayAheadByStart.has(r.start),
     ).length,
     ...backtestScores(completedRows, dayAheadHours),
   };

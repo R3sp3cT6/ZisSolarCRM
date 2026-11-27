@@ -2,6 +2,7 @@ import 'server-only';
 import { db } from '../db/index';
 import { readForecast } from './forecast-server';
 import { readBacktest } from './forecast-backtest-server';
+import { DAY_AHEAD_SNAPSHOTS_SQL } from './forecast-day-ahead-sql';
 import { cacheRead, cacheWrite, withCacheLock } from './shared-cache';
 import type {
   ForecastComparison,
@@ -20,16 +21,7 @@ type StoredComparison = {
 export const COMPARISON_SQL = `
   WITH runs AS (
     SELECT * FROM forecast_runs WHERE owner=? AND issued_at<=?::timestamptz
-  ), day_snapshots AS (
-    SELECT DISTINCT ON (d.value->>'date')
-      d.value AS day, r.issued_at, r.model_version, r.id
-    FROM runs r
-    CROSS JOIN LATERAL jsonb_array_elements(r.payload->'days') d(value)
-    WHERE (r.issued_at AT TIME ZONE 'Europe/Skopje')::date =
-          (d.value->>'date')::date - 1
-      AND r.issued_at <= (((d.value->>'date')::date - 1 + interval '18 hours') AT TIME ZONE 'UTC')
-    ORDER BY d.value->>'date', r.issued_at DESC, r.id ASC
-  ), first_hours AS (
+  ), ${DAY_AHEAD_SNAPSHOTS_SQL}, first_hours AS (
     SELECT DISTINCT ON (h.value->>'start')
       h.value->>'start' AS start,
       (h.value->>'productionKwh')::double precision AS "productionKwh",

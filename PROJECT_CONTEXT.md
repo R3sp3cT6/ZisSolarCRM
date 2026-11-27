@@ -1,8 +1,20 @@
 # ZIS Solar — project continuity
 
-## Local application review · 19 November 2026
+## Local accuracy and dashboard changes · 27 November 2026
 
-The working copy in `ZisSloarApp` started from upstream `9965288`. All changes in this review are local. Production Huawei, Neon and Redis records were outside the verification.
+Working copy based on `a5aa30c`. The checks below used synthetic measurements and a local PostgreSQL engine (PGlite). The production database was unavailable in this workspace. The 19 November release below is the last verified deployment.
+
+- Dashboard rows track the finality of production and export independently. A completed hour with final production still counts for every production score when its export is partial. In the two-hour regression the forecast totals 200 kWh against 150 kWh measured. WAPE now stays at 33.33% after a partial export arrives. Partial production stays out of scoring and partial-only rows stay out of final archive coverage.
+- Daily and monthly Huawei report saves merge incoming dates and fields in the SQL upsert. The integration check covered missing dates, null fields, an empty response, explicit zeros, corrections, retries and independent updates to the same period.
+- Saving identical forecast settings preserves the configuration version. A shadow calibration now uses the latest eligible previous-day edition by 18:00 UTC. Future runs archive candidate and control together for paired monthly scoring. The official forecast is still v3.2. See [the trial protocol and read-only scoring command](docs/evening-calibration.md). A live accuracy gain remains unmeasured.
+- The dashboard reuses DST-aware day lengths. On 5,724 synthetic hourly reading/price pairs, the median warm daily dashboard computation over 15 interleaved runs dropped from 71.5 to 15.2 ms on Node 24.22.3. Day, month, year and DST comparisons produced identical results for this optimization. Network and Redis were outside this benchmark.
+- Verification passed on Node 24.22.3 with 240 default JavaScript tests, 14 additional JavaScript tests, 14 Python tests, TypeScript and the optimized Next.js build. The dashboard and forecast API handlers were also exercised on a synthetic local database, including mixed partial/final fields, unchanged settings, simultaneous identical edits and exact readback of previously issued forecasts. Separate PostgreSQL fixtures exercised Huawei report merging, evening edition selection and paired scoring.
+
+## Production release and refresh verification · 19 November 2026
+
+Release `a5aa30c` was pushed to GitHub master and deployed to [ZIS Solar](https://zissolar.vercel.app). Vercel reported production deployment `dpl_BxiHzFZuVwJv74KswK7U6JHgQVR8` READY and assigned the main domain. The preceding deployment was `dpl_ABkvqtJxaYqRsYmevSdHcjgrbd5h`. [Deployment details](https://vercel.com/ilijas-projects-526973e6/zissolar/BxiHzFZuVwJv74KswK7U6JHgQVR8)
+
+At 10:40 Resen time an administrator used the overview refresh button on the new deployment. The UI reported saved Huawei data, with completed hourly production through 10:00. It also reported saved MEMO prices for both 19 and 20 November. Opening each date showed 24 hourly price rows from 00:00 through 23:00. After reopening the overview, it still showed 11 priced measurement hours, zero missing completed hours, zero hours awaiting prices, and the 10:40 MEMO refresh time. The instantaneous power reading was timestamped 10:36. The checks used the normal production UI. The local screenshot is `outputs/production-refresh-2026-11-19.jpg`.
 
 - The dashboard localizes timeouts from Huawei and MEMO, including old error strings in saved snapshots. A saved-data notice depends on the selected view having data. A slow refresh reloads the current selection when it finishes.
 - Production and export are reconciled separately for each day and month. Missing report fields fall back to measured energy. Revenue still uses each hour's metered export and contract price.
