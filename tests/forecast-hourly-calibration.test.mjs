@@ -15,6 +15,7 @@ import {
   makeEveningCandidate,
   scoreEveningOutcomes,
 } from '../lib/forecast-evening-calibration.ts';
+import { makeParallelCalibration } from '../lib/forecast-parallel-calibration.ts';
 
 function fixture(actualFactor = 0.8) {
   const predictions = [],
@@ -288,4 +289,158 @@ void test('prospective evening score uses the same completed hours, including me
   });
   assert.equal(scoreEveningOutcomes([rows[3]], now).candidateWapePercent, null);
   assert.equal(scoreEveningOutcomes([], now).controlWapePercent, null);
+});
+
+void test('parallel hour and cloud forecasts use issued controls and only the revisions known before this issue', () => {
+  const issuedAt = '2026-11-20T17:20:00.000Z';
+  const slot = slotsForDay('2026-11-21').find((s) => s.hour === 11);
+  const target = {
+    ...slot,
+    productionKwh: 100,
+    productionSource: 'weather-history',
+    weather: { cloudLow: 50 },
+  };
+  const forecast = {
+    id: 'official',
+    version: 'weather-solar-v3.2',
+    issuedAt,
+    config: { acKw: 120 },
+    days: [{ date: '2026-11-21', hours: [target] }],
+  };
+  const baselines = [],
+    revisions = [];
+  const add = (day, cloudy, ratio) => {
+    const { start, end } = slotsForDay(day).find((s) => s.hour === 11);
+    const controlKwh = cloudy ? 100 : 110;
+    baselines.push({
+      start,
+      runId: day,
+      controlKwh,
+      cloudLow: cloudy ? 50 : 49,
+    });
+    revisions.push({
+      start,
+      observedAt: end,
+      productionKwh: ratio * controlKwh,
+    });
+  };
+  for (let i = 0; i < 12; ++i)
+    add(addDays('2026-11-06', i), i < 6, i < 6 ? 0.2 : 1.8);
+  add('2026-11-05', true, 3); // Outside the 14 local day window.
+  add('2026-11-20', true, 3); // Origin day, already completed at issue time.
+  add('2026-11-18', true, 3);
+  revisions.at(-1).observedAt = issuedAt; // Equal to origin is too late.
+  add('2026-11-19', true, 3);
+  revisions.push({
+    ...revisions.at(-1),
+    observedAt: '2026-11-19T15:00:00Z',
+    productionKwh: null,
+  });
+  revisions.push({
+    ...revisions[0],
+    observedAt: '2026-11-21T12:00:00Z',
+    productionKwh: 9000,
+  });
+  const unmodified = structuredClone(forecast);
+  const trial = makeParallelCalibration(forecast, baselines, revisions);
+  assert.deepEqual(forecast, unmodified);
+  assert.equal(trial.status, 'ready');
+  assert.equal(trial.controlId, 'official');
+  assert.deepEqual(trial.hours[0], {
+    start: slot.start,
+    controlKwh: 100,
+    hourFactor: 1.3,
+    cloudFactor: 0.7,
+    hourDays: 12,
+    cloudDays: 6,
+    hourKwh: 120,
+    cloudKwh: 70,
+  });
+  for (const low of [null, 49]) {
+    const copy = structuredClone(forecast);
+    copy.days[0].hours[0].weather.cloudLow = low;
+    const plain = makeParallelCalibration(copy, baselines, revisions).hours[0];
+    assert.equal(plain.hourKwh, 120);
+    assert.equal(plain.cloudKwh, 120);
+  }
+  const fewerThanFiveCloudDays = makeParallelCalibration(
+    forecast,
+    baselines.slice(2),
+    revisions,
+  ).hours[0];
+  assert.equal(fewerThanFiveCloudDays.cloudDays, 4);
+  assert.equal(fewerThanFiveCloudDays.cloudKwh, 120);
+  for (const [bas, rev] of [
+    [null, revisions],
+    [baselines, null],
+  ]) {
+    const unavailable = makeParallelCalibration(forecast, bas, rev);
+    assert.equal(unavailable.status, 'unavailable');
+    assert.equal(unavailable.hours[0].cloudKwh, 100);
+  }
+  assert.equal(
+    makeParallelCalibration(
+      { ...forecast, issuedAt: '2026-11-20T18:00:00.001Z' },
+      baselines,
+      revisions,
+    ),
+    null,
+  );
+  assert.equal(
+    makeParallelCalibration(
+      { ...forecast, version: 'weather-solar-v4' },
+      baselines,
+      revisions,
+    ),
+    null,
+  );
+});
+
+void test('five samples including the repeated autumn hour represent only four training days', () => {
+  const target = slotsForDay('2026-10-27').find((s) => s.hour === 2);
+  const forecast = {
+    id: 'control',
+    version: 'weather-solar-v3.2',
+    issuedAt: '2026-10-26T08:00:00Z',
+    config: { acKw: 100 },
+    days: [
+      {
+        date: '2026-10-27',
+        hours: [
+          {
+            ...target,
+            productionSource: 'weather',
+            productionKwh: 10,
+            weather: { cloudLow: 0 },
+          },
+        ],
+      },
+    ],
+  };
+  const eligible = [22, 23, 24, 25].flatMap((d) =>
+    slotsForDay('2026-10-' + d).filter((s) => s.hour === 2),
+  );
+  assert.equal(eligible.length, 5);
+  const trial = makeParallelCalibration(
+    forecast,
+    eligible.map((s) => ({
+      start: s.start,
+      runId: s.start,
+      controlKwh: 10,
+      cloudLow: 0,
+    })),
+    eligible.map((s) => ({
+      start: s.start,
+      observedAt: s.end,
+      productionKwh: 0,
+    })),
+  );
+  assert.deepEqual(
+    [
+      trial.hours[0].hourDays,
+      trial.hours[0].cloudDays,
+      trial.hours[0].cloudKwh,
+    ],
+    [4, 4, 10],
+  );
 });

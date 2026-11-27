@@ -17,6 +17,8 @@ import {
 import type { ForecastConfig } from './forecast-model';
 import type { SolarCalibration } from './forecast-solar';
 import type { SatellitePoint } from './forecast-satellite';
+import { saveSatellitePoints } from './forecast-satellite-store';
+export { saveSatellitePoints } from './forecast-satellite-store';
 import { fetchSatellite } from './forecast-satellite-server';
 import { inverterSamples, type InverterSample } from './inverter-availability';
 export type TrialContext = {
@@ -228,16 +230,4 @@ export async function flushTrialPending(owner: string) {
     },
     45,
   );
-}
-export async function saveSatellitePoints(
-  owner: string,
-  points: SatellitePoint[],
-) {
-  if (!points.length) return;
-  await db()
-    .prepare(`INSERT INTO forecast_satellites(owner,slot_time,received_at,payload)
-  SELECT ?,(value->>'slotTime')::timestamptz,(value->>'receivedAt')::timestamptz,value FROM jsonb_array_elements(?::jsonb)
-  ON CONFLICT(owner,slot_time) DO NOTHING`)
-    .bind(owner, JSON.stringify(points))
-    .run();
 }

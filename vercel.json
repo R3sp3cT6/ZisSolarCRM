@@ -20,6 +20,10 @@
     {
       "path": "/api/forecast-sync",
       "schedule": "20 6,7,10,11,16,17 * * *"
+    },
+    {
+      "path": "/api/satellite-archive",
+      "schedule": "45 16,18 * * *"
     }
   ]
 }

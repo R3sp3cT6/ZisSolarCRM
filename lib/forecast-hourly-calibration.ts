@@ -48,7 +48,10 @@ export function emptyHourlyCalibration(now: Date): HourlyCalibration {
 /** argmin_f Σ|actual − f × base| = weighted median(actual/base, weight=base).
  * This minimizes hourly L1/WAPE on fixed pairs, NOT the net daily total error.
  * One bounded parameter avoids fitting a flexible curve to a few cloudy days. */
-export function fitHourlyFactor(pairs: { baseKwh: number; actual: number }[]) {
+export function fitHourlyFactor(
+  pairs: { baseKwh: number; actual: number }[],
+  ratioWeight: 1 | 0.5 = 1,
+) {
   const sorted = pairs
     .filter(
       (p) =>
@@ -64,7 +67,10 @@ export function fitHourlyFactor(pairs: { baseKwh: number; actual: number }[]) {
   let cumulative = 0;
   for (const p of sorted) {
     cumulative += p.weight;
-    if (cumulative >= weight / 2) return Math.max(0.7, Math.min(1.3, p.ratio));
+    if (cumulative >= weight / 2) {
+      const factor = 1 - ratioWeight + ratioWeight * p.ratio;
+      return Math.max(0.7, Math.min(1.3, factor));
+    }
   }
   return 1;
 }

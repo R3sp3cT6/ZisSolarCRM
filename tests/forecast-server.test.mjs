@@ -11,6 +11,7 @@ let user,
   queries,
   limited,
   dbFailure,
+  parallelHistoryFailure,
   calculationFailure,
   cacheFailure,
   locked,
@@ -86,7 +87,10 @@ mock.module('../db/index.ts', {
                 return records.length ? { payload: records.at(-1) } : null;
               return null;
             },
-            all: async () => ({ results: [] }),
+            all: async () => {
+              if (parallelHistoryFailure && sql.includes('AS "cloudLow"')) throw Error('history offline');
+              return { results: [] };
+            },
             run: async () => {
               if (dbFailure) throw Error('private database secret');
               if (sql.startsWith('INSERT INTO forecast_runs'))
@@ -144,6 +148,7 @@ beforeEach(() => {
   queries = [];
   limited = false;
   dbFailure = false;
+  parallelHistoryFailure = false;
   calculationFailure = false;
   cacheFailure = false;
   locked = false;
@@ -209,6 +214,22 @@ await test('forecast refresh archives evening trial inputs separately and SQL st
   assert.equal(archive.eveningCalibration.hours.length, 25);
   assert.ok(archive.eveningCalibration.hours.every((h) => h.controlKwh === null && h.candidateKwh === null));
   assert.equal('eveningCalibration' in records[0], false);
+  assert.equal(archive.parallelCalibration.controlId, records[0].id);
+  assert.equal(archive.parallelCalibration.status, 'ready');
+  assert.equal(archive.parallelCalibration.hours.length, 25);
+  assert.ok(archive.parallelCalibration.hours.every(h => h.controlKwh === null && h.hourKwh === null && h.cloudKwh === null));
+  assert.equal('parallelCalibration' in records[0], false);
+});
+await test('a missing parallel history archive keeps the official issue available and marks the trial unavailable', async () => {
+  config = { ...defaultForecastConfig(), acKw: 875 };
+  parallelHistoryFailure = true;
+  await runForecast('assigned', new Date('2026-10-24T17:50:00Z'));
+  const insert = queries.find(([sql]) => sql.startsWith('INSERT INTO forecast_runs'));
+  const archive = JSON.parse(insert[7]);
+  assert.equal(records.length, 1);
+  assert.equal(archive.parallelCalibration.status, 'unavailable');
+  assert.equal(archive.parallelCalibration.controlId, records[0].id);
+  assert.ok(archive.parallelCalibration.hours.every(h => h.hourKwh === h.controlKwh && h.cloudKwh === h.controlKwh));
 });
 await test('invalid settings, limits and locks return actionable status codes', async () => {
   assert.equal(

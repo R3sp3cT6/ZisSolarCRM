@@ -25,6 +25,7 @@ import { contractFor, contractScheduleVersion } from './contracts';
 import { revalueForecast } from './forecast-model';
 import { loadHourlyCalibration } from './forecast-hourly-calibration-server';
 import { makeEveningCandidate, readEveningBaselines } from './forecast-evening-calibration';
+import { makeParallelCalibration, readParallelBaselines } from './forecast-parallel-calibration';
 
 export type ForecastView = {
   owner: string;
@@ -186,6 +187,7 @@ export async function runForecast(owner: string, now = new Date()) {
         hourly,
         gridOutages,
         eveningBaselines,
+        parallelBaselines,
       ] = await Promise.all([
         db()
           .prepare(
@@ -212,6 +214,7 @@ export async function runForecast(owner: string, now = new Date()) {
         loadHourlyCalibration(owner, config, now),
         fetchGridOutages(),
         readEveningBaselines(owner, config, now),
+        readParallelBaselines(owner, config, now),
       ]);
       const prices = priceResult.results,
         readings = readingResult.results;
@@ -299,6 +302,7 @@ export async function runForecast(owner: string, now = new Date()) {
         hourlyCalibration: hourly.calibration,
         hourlyCalibrationInputs: hourly.inputs,
         eveningCalibration: makeEveningCandidate(payload, eveningBaselines, hourly.inputs?.revisions ?? null),
+        parallelCalibration: makeParallelCalibration(payload, parallelBaselines, hourly.inputs?.revisions ?? null),
         // Archive only until this plant's feeder and operating policy are confirmed.
         gridOutages,
         availabilityCandidate:

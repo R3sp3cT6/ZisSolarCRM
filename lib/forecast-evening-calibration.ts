@@ -1,8 +1,11 @@
 import 'server-only';
 import { db } from '../db/index';
-import { localDate, slotsForDay } from './energy';
+import { localDate } from './energy';
 import { backtestOrigin } from './forecast-backtest';
-import { DAY_AHEAD_SNAPSHOTS_SQL } from './forecast-day-ahead-sql';
+import {
+  BOUNDED_DAY_AHEAD_SNAPSHOTS,
+  dayAheadIssueBounds,
+} from './forecast-day-ahead-sql';
 import {
   calibrateHourly,
   emptyHourlyCalibration,
@@ -17,18 +20,6 @@ import {
 
 export const EVENING_CALIBRATION_VERSION = 'evening-gfs-calibration-v1';
 const CONTROL_VERSION = 'weather-solar-v3.2';
-
-// Issue bounds cover [first delivery day - 1, end delivery day - 1) in Resen.
-const BOUNDED_SNAPSHOTS = `WITH runs AS (
-  SELECT id, issued_at, model_version, payload FROM forecast_runs
-  WHERE owner=? AND issued_at>=?::timestamptz AND issued_at<?::timestamptz
-), ${DAY_AHEAD_SNAPSHOTS_SQL}`;
-
-function issueBounds(firstDeliveryDay: string, endDeliveryDay: string) {
-  return [firstDeliveryDay, endDeliveryDay].map(
-    (day) => slotsForDay(addDays(day, -1))[0].start,
-  );
-}
 
 type EveningBaseline = CalibrationPrediction & { runId: string };
 
@@ -45,7 +36,7 @@ export async function readEveningBaselines(
     return null;
   try {
     const rows = await db()
-      .prepare(`${BOUNDED_SNAPSHOTS}
+      .prepare(`${BOUNDED_DAY_AHEAD_SNAPSHOTS}
       SELECT s.id AS "runId", s.issued_at::text AS "originAt", 'prospective' AS source,
         h->>'start' AS start, (h->>'baseProductionKwh')::double precision AS "baseKwh"
       FROM day_snapshots s JOIN forecast_runs r ON r.id=s.id
@@ -60,7 +51,7 @@ export async function readEveningBaselines(
       ORDER BY h->>'start'`)
       .bind(
         owner,
-        ...issueBounds(addDays(today, -30), today),
+        ...dayAheadIssueBounds(addDays(today, -30), today),
         CONTROL_VERSION,
         config.version,
       )
@@ -138,7 +129,7 @@ export async function readEveningOutcomes(
 ) {
   return (
     await db()
-      .prepare(`${BOUNDED_SNAPSHOTS}, snapshots AS (
+      .prepare(`${BOUNDED_DAY_AHEAD_SNAPSHOTS}, snapshots AS (
     SELECT s.*, CASE WHEN r.inputs->'eveningCalibration'->>'version'=?
         AND r.inputs->'eveningCalibration'->>'controlId'=s.id
         AND r.inputs->'eveningCalibration'->>'date'=s.day->>'date'
@@ -157,7 +148,12 @@ export async function readEveningOutcomes(
   LEFT JOIN readings a ON a.start=h->>'start' AND a.owner=?
   WHERE ((h->>'start')::timestamptz AT TIME ZONE 'Europe/Skopje')::date=(s.day->>'date')::date
   ORDER BY h->>'start'`)
-      .bind(owner, ...issueBounds(from, to), EVENING_CALIBRATION_VERSION, owner)
+      .bind(
+        owner,
+        ...dayAheadIssueBounds(from, to),
+        EVENING_CALIBRATION_VERSION,
+        owner,
+      )
       .all<EveningOutcome>()
   ).results;
 }
