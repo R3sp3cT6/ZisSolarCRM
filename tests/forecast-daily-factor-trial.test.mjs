@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { slotsForDay } from '../lib/energy.ts';
 import { makeDailyFactorTrial } from '../lib/forecast-daily-factor-trial.ts';
+import { selectDaylightIrradianceSources } from '../lib/forecast-daylight-sources.ts';
 
 const date = '2026-11-24';
 const slots = slotsForDay(date);
@@ -114,4 +115,32 @@ test('uses latest complete available source, skips non-GFS conversion and editio
   );
   input.issuedAt = '2026-11-23T18:00:00.001Z';
   assert.equal(makeDailyFactorTrial(input, [earlier, source('arpege')]), null);
+});
+
+test('a distinct deadline edition may use an evening GFS series that arrived after the original issue', () => {
+  const older = source('gfs');
+  const evening = {
+    ...source('gfs', 220),
+    id: 'evening',
+    issuedAt: '2026-11-23T17:21:05Z',
+    fetchedAt: '2026-11-23T17:21:00Z',
+    runAt: '2026-11-23T12:00:00Z',
+  };
+  const tooLate = {
+    ...evening,
+    id: 'too-late',
+    issuedAt: '2026-11-23T18:00:01Z',
+  };
+  const select = (issuedAt) =>
+    selectDaylightIrradianceSources([older, evening, tooLate], {
+      date,
+      issuedAt,
+      configVersion: 'site-v1',
+    });
+  assert.equal(select(origin).gfs.id, older.id);
+  const candidate = select('2026-11-23T18:00:00Z');
+  assert.equal(candidate.gfs.id, evening.id);
+  assert.equal(candidate.gfs.hours.get('2026-11-24T08:00:00.000Z'), 220);
+  assert.equal(candidate.gfs.hours.size, 6);
+  assert.equal(candidate.arpege, null);
 });

@@ -7,7 +7,7 @@ import {
   BOUNDED_DAY_AHEAD_SNAPSHOTS,
   dayAheadIssueBounds,
 } from '../lib/forecast-day-ahead-sql.ts';
-import { satelliteScanOffset } from '../lib/forecast-satellite-nowcast.ts';
+import { meanSatelliteGhi } from './mean-satellite-ghi.mjs';
 import { weatherAdjustedEnergy } from '../lib/forecast-solar.ts';
 
 const [first, last, archiveAsOf] = process.argv.slice(2);
@@ -65,33 +65,6 @@ const [runs, points, readings] = await Promise.all([
 ]);
 const actuals = new Map(readings.map((r) => [r.start, r.production_kwh]));
 const satellite = new Map(points.map((p) => [Date.parse(p.stamp), p]));
-// Integrate twelve five-minute midpoint samples. Each needs both 15-minute bounding observations.
-function meanGhi(start, config) {
-  const firstPoint = satellite.get(start);
-  if (!firstPoint || config.latitude == null || config.longitude == null)
-    return null;
-  const valid = (p) =>
-    p &&
-    ['good', 'night'].includes(p.quality) &&
-    Number.isFinite(p.ghi) &&
-    p.ghi >= 0 &&
-    p.ghi <= 1500 &&
-    Math.abs(p.lat - config.latitude) <= 0.026 &&
-    Math.abs(p.lon - config.longitude) <= 0.026 &&
-    Math.abs(p.lat - firstPoint.lat) < 1e-5 &&
-    Math.abs(p.lon - firstPoint.lon) < 1e-5;
-  const offset = satelliteScanOffset(firstPoint.lat, firstPoint.lon) * 1000;
-  let sum = 0;
-  for (let i = 0; i < 12; i++) {
-    const nominal = start + (i + 0.5) * 300000 - offset;
-    const before = Math.floor(nominal / 900000) * 900000;
-    const a = satellite.get(before),
-      b = satellite.get(before + 900000);
-    if (!valid(a) || !valid(b)) return null;
-    sum += a.ghi + ((b.ghi - a.ghi) * (nominal - before)) / 900000;
-  }
-  return sum / 12;
-}
 function score(rows) {
   const actual = rows.reduce((s, r) => s + r.actual, 0);
   const total = (key) =>
@@ -142,7 +115,7 @@ for (const { day, config, calibration, multiplier, model_version } of runs) {
       h.weather?.irradianceKind !== 'modeled-ghi'
     )
       continue;
-    const observedGhi = meanGhi(stamp, config);
+    const observedGhi = meanSatelliteGhi(satellite, stamp, config);
     if (observedGhi === null) continue;
     const convert = (w) => {
       const base = weatherAdjustedEnergy(w, config, calibration);

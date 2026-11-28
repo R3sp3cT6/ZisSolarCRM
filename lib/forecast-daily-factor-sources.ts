@@ -11,12 +11,22 @@ export async function readDailyFactorSources(
   from: string,
   through: string,
 ) {
+  return readArchivedIrradianceSources(owner, from, through, false);
+}
+
+export async function readArchivedIrradianceSources(
+  owner: string,
+  from: string,
+  through: string,
+  includeNativeGfs = true,
+) {
   const { results } = await db()
     .prepare(`WITH sources AS (
     SELECT id, issued_at, payload->>'configVersion' AS "configVersion",
-      CASE WHEN model_version=? THEN 'icon' ELSE 'arpege' END AS provider,
-      CASE WHEN model_version=? THEN inputs->'icon' ELSE inputs->'arpege' END AS source
+      key.provider,inputs->key.provider AS source
     FROM forecast_trials
+    CROSS JOIN LATERAL unnest(CASE WHEN model_version=? THEN ARRAY['icon']::text[]
+      WHEN ?::boolean THEN ARRAY['arpege','gfs']::text[] ELSE ARRAY['arpege']::text[] END) AS key(provider)
     WHERE owner=? AND kind='day-ahead' AND model_version IN (?,?)
       AND issued_at >= ?::timestamptz AND issued_at <= ?::timestamptz
       AND (payload->>'issuedAt')::timestamptz=issued_at
@@ -28,7 +38,7 @@ export async function readDailyFactorSources(
     AND (source->>'fetchedAt')::timestamptz <= issued_at`)
     .bind(
       TRIAL_VERSION,
-      TRIAL_VERSION,
+      includeNativeGfs,
       owner,
       TRIAL_VERSION,
       MULTIMODEL_VERSION,

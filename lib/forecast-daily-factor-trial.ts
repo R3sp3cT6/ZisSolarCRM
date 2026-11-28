@@ -1,19 +1,14 @@
 import { localDate, slotsForDay } from './energy';
 import { backtestOrigin } from './forecast-backtest';
 import { addDays, type ForecastPayload } from './forecast-model';
+import {
+  selectDaylightIrradianceSources,
+  type ArchivedRadiationSource,
+} from './forecast-daylight-sources';
+
+export type { ArchivedRadiationSource } from './forecast-daylight-sources';
 
 export const DAILY_FACTOR_TRIAL_VERSION = 'daylight-consensus-factor-v1';
-
-export type ArchivedRadiationSource = {
-  provider: 'icon' | 'arpege';
-  id: string;
-  issuedAt: string;
-  configVersion: string;
-  status: string;
-  runAt: string | null;
-  fetchedAt: string | null;
-  hours: { start: string; irradiance: number }[] | null;
-};
 
 const validIrradiance = (value: number | undefined): value is number =>
   typeof value === 'number' &&
@@ -66,39 +61,19 @@ export function makeDailyFactorTrial(
           : undefined,
     })),
   );
-  const timely = sources
-    .filter((s) => {
-      const published = Date.parse(s.issuedAt),
-        run = Date.parse(s.runAt ?? ''),
-        receipt = Date.parse(s.fetchedAt ?? '');
-      return (
-        s.status === 'ready' &&
-        s.configVersion === forecast.config.version &&
-        run <= receipt &&
-        receipt <= published &&
-        published <= origin &&
-        localDate(s.issuedAt) === localDate(forecast.issuedAt)
-      );
-    })
-    .sort(
-      (a, b) =>
-        Date.parse(b.issuedAt) - Date.parse(a.issuedAt) ||
-        a.id.localeCompare(b.id),
-    );
+  const selected = selectDaylightIrradianceSources(sources, {
+    date: day.date,
+    issuedAt: forecast.issuedAt,
+    configVersion: forecast.config.version,
+  });
   const evidence = (provider: ArchivedRadiationSource['provider']) => {
-    for (const s of timely) {
-      if (s.provider !== provider || !Array.isArray(s.hours)) continue;
-      const irradiationWhM2 = sixHourSum(expected, s.hours);
-      if (irradiationWhM2 !== null)
-        return {
-          id: s.id,
-          runAt: s.runAt,
-          fetchedAt: s.fetchedAt,
-          issuedAt: s.issuedAt,
-          irradiationWhM2,
-        };
-    }
-    return null;
+    const source = selected[provider];
+    if (!source) return null;
+    const { hours, ...provenance } = source;
+    return {
+      ...provenance,
+      irradiationWhM2: [...hours.values()].reduce((sum, h) => sum + h, 0),
+    };
   };
   const icon = evidence('icon'),
     arpege = evidence('arpege');
