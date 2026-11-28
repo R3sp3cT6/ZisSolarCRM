@@ -1,5 +1,12 @@
 # ZIS Solar — project continuity
 
+## Evening GFS parallel forecast and extended November test · 28 November 2026
+
+The new evening trial, `evening-gfs-hour-cloud-v1`, uses native hourly GFS from the previous day's 12 UTC cycle for the eight Resen intervals starting at 08:00–15:00. The linked v3.2 edition supplies the original weather-to-energy conversion, daily multiplier and archived hour/low-cloud factors. The trial stores its candidate, both comparators, source identity and the actual SQL issue time in `forecast_trials`. The scheduled attempts are 17:25 and 17:55 UTC, before the 18:00 UTC cutoff. The read-only monthly scorer reports all-hour WAPE, both added intervals and the equivalent 09:00–15:00 series. [Operating commands](docs/parallel-calibration.md)
+
+- The 10:45 Resen production read covered the same 341 final meter hours and 39,989.32 kWh on 1–27 November as the earlier test. The 12 UTC source was available by cutoff for all 27 dates. The official WAPE was 51.62145%, hour/low-cloud 46.88939%, evening GFS 09:00–15:00 45.50031%, and evening GFS 08:00–16:00 45.83104%. The expanded window saved 423.23 kWh against the hour/low-cloud series and added 132.26 kWh of absolute error against the six-hour GFS. At 08:00–09:00 error increased by 141.29 kWh and at 15:00–16:00 it fell by 9.03 kWh. On 21–27 November the expanded trial gave 48.89% versus 48.41% for the six-hour trial and 48.12% for hour/low-cloud. On 28 November the five finalized readings available at 10:45 added 71.52 kWh. Including these partial-day readings gave 45.87% expanded WAPE on 346 hours. These values are retrospective.
+- An isolated PostgreSQL run with the original GFS source and official inputs for delivery on 27 November reproduced all 24 replay predictions, used GFS in eight hours, preserved the official row and deduplicated a second issue. The live scorer paired zero hours before delivery and all 12 final readings after delivery. Summed absolute error was 118.98065 kWh, identical to the independent replay for that date.
+
 ## Day-ahead irradiance tests · 28 November 2026
 
 Read-only November replay at 10:25 Resen compared irradiance in the six hours starting at 09:00–14:00 against 127 complete satellite hours. The matched energy cohort for 1–27 November was all 341 final readings, 39,989.32 kWh, including all 162 target intervals. Two additional final readings on 28 November were before the window. The research baseline was the hour/low-cloud shadow (46.88939% WAPE). No production settings or schedules changed.

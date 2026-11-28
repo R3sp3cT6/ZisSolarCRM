@@ -84,6 +84,7 @@ export async function fetchModelSource(
   provider: 'arpege' | 'gfs',
   c: ForecastConfig,
   now = new Date(),
+  requiredRunAt?: string,
 ): Promise<ProviderSource> {
   const empty: ProviderSource = {
     provider,
@@ -140,6 +141,9 @@ export async function fetchModelSource(
   const usableCache = (entry: typeof saved) =>
     entry &&
     entry.expires > now.getTime() &&
+    (!requiredRunAt ||
+      (entry.value.status === 'ready' &&
+        entry.value.runAt === requiredRunAt)) &&
     (!entry.value.retainedAfterFailure ||
       retainUntil(entry.value) > now.getTime());
   if (usableCache(saved)) return saved!.value;

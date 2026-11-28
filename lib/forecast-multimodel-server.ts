@@ -86,7 +86,10 @@ export async function modelHistory(
     now,
   );
 }
-export async function runModels(owner: string): Promise<ModelsView> {
+export async function runModels(
+  owner: string,
+  requiredGfsRunAt?: string,
+): Promise<ModelsView> {
   const locked = await withCacheLock(
     key(owner),
     async () => {
@@ -118,15 +121,23 @@ export async function runModels(owner: string): Promise<ModelsView> {
         previous?.configVersion === context.config.version &&
         previous.siteLearning?.artifactHash === siteArtifactHash &&
         previous.date === date &&
+        (!requiredGfsRunAt ||
+          (previous.sources.gfs.status === 'ready' &&
+            previous.sources.gfs.runAt === requiredGfsRunAt)) &&
         now.getTime() - Date.parse(previous.issuedAt) < 1800000
       )
         return previous;
       const [arpege, gfs, history, sitePairs] = await Promise.all([
         fetchModelSource('arpege', context.config, now),
-        fetchModelSource('gfs', context.config, now),
+        fetchModelSource('gfs', context.config, now, requiredGfsRunAt),
         modelHistory(owner, context.config.version, now),
         siteHistory(owner, context.config.version, now),
       ]);
+      if (
+        requiredGfsRunAt &&
+        (gfs.status !== 'ready' || gfs.runAt !== requiredGfsRunAt)
+      )
+        throw Error('Required evening GFS cycle unavailable');
       const selection = selectWeights(history, now);
       const thermal = new Map(context.hours.map((h) => [h.start, h]));
       const a = new Map(arpege.hours.map((h) => [h.start, h.irradiance])),
@@ -217,7 +228,9 @@ export async function runModels(owner: string): Promise<ModelsView> {
         ':' +
         Math.floor(Date.parse(issuedAt) / 1800000) +
         ':' +
-        siteArtifactHash.slice(0, 16);
+        siteArtifactHash.slice(0, 16) +
+        // A failed collection can already own this half-hour's ordinary key.
+        (requiredGfsRunAt ? ':gfs:' + requiredGfsRunAt : '');
       await db()
         .prepare(
           'INSERT INTO forecast_trials(id,owner,run_key,issued_at,kind,model_version,payload,inputs) VALUES(?,?,?,?,?,?,?::jsonb,?::jsonb) ON CONFLICT(owner,run_key) DO NOTHING',

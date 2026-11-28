@@ -82,6 +82,23 @@ void test('a range ignored by the provider fails closed and is negatively cached
   await fetchModelSource('gfs', config, now);
   assert.equal(requests.length, count);
 });
+void test('requesting the evening run bypasses an unexpired morning result or a negative cache entry', async () => {
+  const cycle = '2026-10-11T12:00:00.000Z';
+  for (const status of ['ready', 'unavailable']) {
+    cache.set(gfsKey, {
+      expires: +now + 1800000,
+      value: { provider: 'gfs', status, runAt: '2026-10-11T06:00:00.000Z' },
+    });
+    const before = requests.length;
+    const fresh = await fetchModelSource('gfs', config, now, cycle);
+    assert.equal(fresh.runAt, cycle);
+    assert.equal(fresh.status, 'ready');
+    assert.ok(requests.length > before);
+    const after = requests.length;
+    assert.deepEqual(await fetchModelSource('gfs', config, now, cycle), fresh);
+    assert.equal(requests.length, after);
+  }
+});
 void test('catalogue resources cannot redirect collection to an arbitrary host', async () => {
   assert.equal(
     (await fetchModelSource('arpege', config, now)).status,

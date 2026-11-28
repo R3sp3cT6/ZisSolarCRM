@@ -16,10 +16,12 @@ export type ArchivedRadiationSource = {
 export function selectDaylightIrradianceSources(
   sources: ArchivedRadiationSource[],
   edition: { date: string; issuedAt: string; configVersion: string },
+  startHour = 9,
+  endHour = 15,
 ) {
   const origin = Date.parse(edition.issuedAt);
   const expected = slotsForDay(edition.date).filter(
-    (s) => s.hour >= 9 && s.hour < 15,
+    (s) => s.hour >= startHour && s.hour < endHour,
   );
   const timely =
     Number.isFinite(origin) &&
@@ -61,7 +63,7 @@ export function selectDaylightIrradianceSources(
           break;
         selected.set(start, ghi);
       }
-      if (selected.size === 6)
+      if (selected.size > 0 && selected.size === expected.length)
         return {
           id: s.id,
           issuedAt: s.issuedAt,

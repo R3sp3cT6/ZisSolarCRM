@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { localDate, slotsForDay } from '../lib/energy.ts';
 import { addDays, defaultForecastConfig } from '../lib/forecast-model.ts';
 import { TRIAL_VERSION } from '../lib/forecast-trial.ts';
-let user, cache, queries, calls, failWrite, unavailable, retained;
+let user, cache, queries, calls, failWrite, unavailable, retained, gfsRunAt;
 mock.module('../lib/auth.ts', {
   namedExports: {
     getUser: async () => user,
@@ -27,7 +27,9 @@ mock.module('../lib/forecast-multimodel-sources.ts', {
         provider,
         ...(retained === provider ? { retainedAfterFailure: true } : {}),
         status: missing ? 'unavailable' : 'ready',
-        runAt: new Date(now.getTime() - 6 * 3600000).toISOString(),
+        runAt:
+          (provider === 'gfs' && gfsRunAt) ||
+          new Date(now.getTime() - 6 * 3600000).toISOString(),
         fetchedAt: now.toISOString(),
         hours: missing
           ? []
@@ -83,6 +85,7 @@ beforeEach(() => {
   failWrite = false;
   unavailable = null;
   retained = null;
+  gfsRunAt = null;
   const now = new Date();
   const config = {
     ...defaultForecastConfig(),
@@ -124,6 +127,26 @@ void test('a retained complete source keeps its provenance in the archived input
   assert.equal(input.arpege.retainedAfterFailure, true);
   assert.equal(input.arpege.runAt, view.sources.arpege.runAt);
   assert.equal(input.arpege.fetchedAt, view.sources.arpege.fetchedAt);
+});
+void test('the required evening run can recover a half-hour that already archived an unavailable GFS', async () => {
+  unavailable = 'gfs';
+  assert.equal((await runModels('plant')).sources.gfs.status, 'unavailable');
+  const expected = new Date(Date.now() - 5 * 3600000).toISOString();
+  await assert.rejects(
+    runModels('plant', expected),
+    /Required evening GFS cycle/,
+  );
+  unavailable = null;
+  gfsRunAt = expected;
+  assert.equal(
+    (await runModels('plant', expected)).sources.gfs.runAt,
+    expected,
+  );
+  const keys = queries
+    .filter((q) => q.sql.startsWith('INSERT INTO forecast_trials'))
+    .map((q) => q.args[2]);
+  assert.equal(keys.length, 2);
+  assert.equal(keys[1], keys[0] + ':gfs:' + expected);
 });
 void test('all native sources and outcomes are archived; repeat and warm reads use cache', async () => {
   const view = await runModels('plant');

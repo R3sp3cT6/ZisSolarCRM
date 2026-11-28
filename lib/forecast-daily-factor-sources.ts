@@ -34,6 +34,7 @@ export async function readArchivedIrradianceSources(
   SELECT id,issued_at::text AS "issuedAt","configVersion",provider,source->>'status' AS status,
     source->>'runAt' AS "runAt",source->>'fetchedAt' AS "fetchedAt",source->'hours' AS hours
   FROM sources WHERE source->>'status'='ready'
+    AND (provider <> 'gfs' OR (source->>'provider'='gfs' AND source->>'nativeResolutionHours'='1'))
     AND (source->>'runAt')::timestamptz <= (source->>'fetchedAt')::timestamptz
     AND (source->>'fetchedAt')::timestamptz <= issued_at`)
     .bind(

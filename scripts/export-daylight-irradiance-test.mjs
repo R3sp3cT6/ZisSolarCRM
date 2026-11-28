@@ -125,7 +125,9 @@ for (const run of runs) {
   });
   days.push({
     date,
+    controlId: run.id,
     issuedAt: issued.toISOString(),
+    recordedAt: new Date(run.recorded).toISOString(),
     config: run.config,
     calibration: run.calibration,
     gain: run.multiplier?.status === 'accepted' ? run.multiplier.factor : 1,
