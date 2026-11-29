@@ -92,7 +92,28 @@ const control = {
     })),
   },
 };
-let sources, saved, storedControl, refreshCount, onRefresh;
+let sources,
+  saved,
+  storedControl,
+  refreshCount,
+  onRefresh,
+  readHistory,
+  historyCalls;
+mock.module('../lib/forecast-power-analog-server.ts', {
+  namedExports: {
+    readPowerAnalogHistory: async (owner, reference) => {
+      historyCalls++;
+      assert.equal(owner, 'plant');
+      assert.deepEqual(reference, {
+        controlId: storedControl.id,
+        configVersion: storedControl.config.version,
+        date,
+        issuedAt: storedControl.issuedAt,
+      });
+      return readHistory();
+    },
+  },
+});
 mock.module('../lib/forecast-daily-factor-sources.ts', {
   namedExports: { readArchivedIrradianceSources: async () => sources },
 });
@@ -123,6 +144,9 @@ mock.module('../db/index.ts', {
                 payload: {
                   ...JSON.parse(args[7]),
                   issuedAt: new Date().toISOString(),
+                  ...(Date.now() >= Date.parse(args[8])
+                    ? JSON.parse(args[9])
+                    : {}),
                 },
               };
               return saved;
@@ -139,7 +163,7 @@ mock.module('../db/index.ts', {
 const { runEveningGfs } = await import('../lib/forecast-evening-gfs-server.ts');
 function freeze(t, minute = 25) {
   t.mock.timers.enable({
-    apis: ['Date'],
+    apis: ['Date', 'setTimeout'],
     now: Date.parse('2026-11-28T17:' + minute + ':00Z'),
   });
   sources = [source];
@@ -147,6 +171,8 @@ function freeze(t, minute = 25) {
   storedControl = structuredClone(control);
   refreshCount = 0;
   onRefresh = null;
+  readHistory = () => ({ past: [], observations: new Map() });
+  historyCalls = 0;
 }
 void test('new evening edition uses both added hours, archived daily/cloud factors, and unchanged controls on a deduplicated retry', async (t) => {
   freeze(t);
@@ -208,4 +234,90 @@ void test('newly collected GFS can issue before cutoff; missing/mismatched froze
       'skipped',
     );
   }
+});
+void test('archives the separately versioned cloud candidate under its own post-refresh source cutoff', async (t) => {
+  freeze(t);
+  sources = [];
+  onRefresh = () => {
+    t.mock.timers.setTime(Date.parse('2026-11-28T17:26:00Z'));
+    sources = [
+      source,
+      {
+        ...source,
+        id: 'icon-ref',
+        provider: 'icon',
+        issuedAt: '2026-11-28T17:25:35Z',
+      },
+      {
+        ...source,
+        id: 'arpege-ref',
+        provider: 'arpege',
+        issuedAt: '2026-11-28T17:25:36Z',
+      },
+      {
+        ...source,
+        id: 'too-late',
+        provider: 'icon',
+        issuedAt: '2026-11-28T17:26:01Z',
+      },
+    ];
+  };
+  const { payload } = await runEveningGfs('plant');
+  const candidate = payload.cloudAnalog;
+  assert.equal(candidate.version, 'evening-cloud-analog-v1');
+  assert.equal(candidate.controlId, storedControl.id);
+  assert.equal(candidate.asOf, '2026-11-28T17:26:00.000Z');
+  assert.equal(candidate.sources.icon.id, 'icon-ref');
+  assert.equal(candidate.sources.arpege.id, 'arpege-ref');
+  assert.equal(candidate.sources.gfs.id, payload.source.id);
+  assert.equal(candidate.hours[8].candidateKwh, payload.hours[8].cloudKwh);
+  assert.equal(historyCalls, 1);
+  assert.deepEqual((await runEveningGfs('plant')).payload, payload);
+  assert.equal(historyCalls, 1);
+});
+void test('missing or broken optional history cannot suppress or change the original archive on retry', async (t) => {
+  freeze(t);
+  const histories = [
+    () => null,
+    () => {
+      throw new Error('storage read failed');
+    },
+    () => ({
+      past: [],
+      get observations() {
+        throw new Error('invalid optional input');
+      },
+    }),
+  ];
+  for (const load of histories) {
+    saved = null;
+    readHistory = load;
+    const { payload, status } = await runEveningGfs('plant');
+    assert.equal(status, 'issued');
+    assert.equal(payload.status, 'ready');
+    assert.ok(!('cloudAnalog' in payload));
+    readHistory = () => ({ past: [], observations: new Map() });
+    const prior = await runEveningGfs('plant');
+    assert.equal(prior.status, 'existing');
+    assert.deepEqual(prior.payload, payload);
+  }
+  // The primary edition may still be issued during the final few seconds.
+  saved = null;
+  readHistory = () => new Promise(() => {});
+  t.mock.timers.setTime(Date.parse('2026-11-28T17:59:59Z'));
+  const { payload, status } = await runEveningGfs('plant');
+  assert.equal(status, 'issued');
+  assert.ok(!('cloudAnalog' in payload));
+});
+void test('a stalled history read times out without suppressing the original trial', async (t) => {
+  freeze(t);
+  readHistory = () => new Promise(() => {});
+  const running = runEveningGfs('plant');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(saved, null);
+  t.mock.timers.tick(12_000);
+  const { status, payload } = await running;
+  assert.equal(status, 'issued');
+  assert.equal(payload.status, 'ready');
+  assert.ok(!('cloudAnalog' in payload));
 });

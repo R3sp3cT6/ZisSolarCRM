@@ -34,7 +34,8 @@ const sources = await readArchivedIrradianceSources(
 );
 
 const rows = [],
-  editions = [];
+  editions = [],
+  peakSatellitePairs = [];
 const datesSeen = new Set();
 for (const day of archive.days) {
   assert.ok(
@@ -56,6 +57,7 @@ for (const day of archive.days) {
     configVersion: day.config.version,
   };
   const six = selectEveningGfs(sources, scope, 9, 15);
+  const seven = selectEveningGfs(sources, scope, 9, 16);
   const eight = selectEveningGfs(sources, scope, 8, 16);
   const provenance = (s) =>
     s && {
@@ -70,6 +72,7 @@ for (const day of archive.days) {
     controlRecordedAt: day.recordedAt,
     deadline,
     six: provenance(six),
+    seven: provenance(seven),
     eight: provenance(eight),
   });
   assert.deepEqual(
@@ -94,11 +97,35 @@ for (const day of archive.days) {
       productionSource: h.source,
     };
     const narrow = eveningGfsKwh(day, frozen, six?.hours.get(h.start));
+    const afternoon = eveningGfsKwh(day, frozen, seven?.hours.get(h.start));
     const expanded = eveningGfsKwh(day, frozen, eight?.hours.get(h.start));
     assert.ok(
       Number.isFinite(narrow.candidateKwh) &&
+        Number.isFinite(afternoon.candidateKwh) &&
         Number.isFinite(expanded.candidateKwh),
     );
+    if (h.localHour < 9 || h.localHour >= 16) {
+      assert.equal(afternoon.applied, false);
+      assert.equal(afternoon.candidateKwh, h.cloudKwh);
+    }
+    // After-delivery attribution for the four largest November error hours.
+    // Keep observed irradiance out of every day-ahead prediction.
+    if (
+      day.date <= lastComplete &&
+      h.localHour >= 9 &&
+      h.localHour < 13 &&
+      afternoon.applied &&
+      Number.isFinite(h.observedGhi)
+    ) {
+      const observed = eveningGfsKwh(day, frozen, h.observedGhi);
+      if (observed.applied) {
+        peakSatellitePairs.push({
+          actual: h.actual,
+          gfs: afternoon.candidateKwh,
+          satellite: observed.candidateKwh,
+        });
+      }
+    }
     rows.push({
       date: day.date,
       hour: h.localHour,
@@ -106,8 +133,10 @@ for (const day of archive.days) {
       official: h.official,
       cloud: h.cloudKwh,
       six: narrow.candidateKwh,
+      seven: afternoon.candidateKwh,
       eight: expanded.candidateKwh,
       appliedSix: narrow.applied,
+      appliedSeven: afternoon.applied,
       appliedEight: expanded.applied,
     });
   }
@@ -117,11 +146,18 @@ function summarize(selected) {
   const sum = (value) => selected.reduce((s, h) => s + value(h), 0);
   const actualKwh = sum((h) => h.actual);
   const scores = Object.fromEntries(
-    ['official', 'cloud', 'six', 'eight'].map((key) => {
-      const errorKwh = sum((h) => Math.abs(h[key] - h.actual));
+    ['official', 'cloud', 'six', 'seven', 'eight'].map((key) => {
+      const overKwh = sum((h) => Math.max(h[key] - h.actual, 0));
+      const underKwh = sum((h) => Math.max(h.actual - h[key], 0));
+      const errorKwh = overKwh + underKwh;
       return [
         key,
-        { errorKwh, wape: actualKwh > 0 ? (100 * errorKwh) / actualKwh : null },
+        {
+          errorKwh,
+          overKwh,
+          underKwh,
+          wape: actualKwh > 0 ? (100 * errorKwh) / actualKwh : null,
+        },
       ];
     }),
   );
@@ -129,6 +165,7 @@ function summarize(selected) {
     hours: selected.length,
     actualKwh,
     appliedSix: sum((h) => Number(h.appliedSix)),
+    appliedSeven: sum((h) => Number(h.appliedSeven)),
     appliedEight: sum((h) => Number(h.appliedEight)),
     ...scores,
   };
@@ -144,6 +181,10 @@ const group = (key) =>
     ]),
   );
 const lastSevenFrom = addDays(lastComplete, -6);
+const peakSatelliteActual = peakSatellitePairs.reduce(
+  (sum, h) => sum + h.actual,
+  0,
+);
 const result = {
   mode: 'retrospective-as-of-replay',
   first: archive.first,
@@ -154,6 +195,19 @@ const result = {
   lastSeven: summarize(complete.filter((r) => r.date >= lastSevenFrom)),
   laterPartial: summarize(rows.filter((r) => r.date > lastComplete)),
   outside: summarize(complete.filter((r) => r.hour < 8 || r.hour >= 16)),
+  outside09To16: summarize(complete.filter((r) => r.hour < 9 || r.hour >= 16)),
+  afterDelivery09To13: {
+    hours: peakSatellitePairs.length,
+    actualKwh: peakSatelliteActual,
+    gfsErrorKwh: peakSatellitePairs.reduce(
+      (sum, h) => sum + Math.abs(h.gfs - h.actual),
+      0,
+    ),
+    satelliteErrorKwh: peakSatellitePairs.reduce(
+      (sum, h) => sum + Math.abs(h.satellite - h.actual),
+      0,
+    ),
+  },
   byDate: group('date'),
   byHour: group('hour'),
   editions,

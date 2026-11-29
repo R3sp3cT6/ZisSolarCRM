@@ -11,6 +11,17 @@ import {
 } from '../lib/forecast-evening-gfs.ts';
 import { MULTIMODEL_VERSION } from '../lib/forecast-multimodel.ts';
 import { PARALLEL_CALIBRATION_VERSION } from '../lib/forecast-parallel-calibration.ts';
+import { addDays } from '../lib/forecast-model.ts';
+import {
+  buildCloudAnalogForecast,
+  CLOUD_ANALOG_VERSION,
+} from '../lib/forecast-cloud-analog.ts';
+import { readArchivedIrradianceSources } from '../lib/forecast-daily-factor-sources.ts';
+import {
+  preparePowerAnalogHistory,
+  readPowerAnalogWeather,
+  readPowerAnalogRevisions,
+} from '../lib/forecast-power-analog-server.ts';
 
 const known = (n) => Number.isFinite(n) && n >= 0;
 const sameTime = (a, b) => Date.parse(a) === Date.parse(b);
@@ -141,7 +152,108 @@ function metrics(total) {
   };
 }
 
-export function scoreArchivedGfs(editions, actuals, now) {
+function cloudAnalogStatus(edition, parentOk, evidence) {
+  if (!edition.trial || !Object.hasOwn(edition.trial, 'cloudAnalog'))
+    return 'missing';
+  const child = edition.trial.cloudAnalog;
+  if (
+    !parentOk ||
+    !child ||
+    child.version !== CLOUD_ANALOG_VERSION ||
+    child.controlId !== edition.id ||
+    child.date !== edition.day.date ||
+    child.configVersion !== edition.configVersion ||
+    edition.config?.version !== edition.configVersion ||
+    typeof child.asOf !== 'string' ||
+    !Array.isArray(child.hours) ||
+    !(
+      Date.parse(backtestOrigin(edition.day.date).originAt) - 35 * 60000 <=
+        Date.parse(child.asOf) &&
+      Date.parse(edition.recordedAt) <= Date.parse(child.asOf) &&
+      Date.parse(child.asOf) <= Date.parse(edition.trialIssuedAt)
+    )
+  )
+    return 'invalid';
+  if (!evidence) return 'unverified';
+  const frozen = preparePowerAnalogHistory(
+    {
+      controlId: edition.id,
+      date: edition.day.date,
+      configVersion: edition.configVersion,
+      issuedAt: edition.issuedAt,
+    },
+    evidence.weather,
+    evidence.revisions,
+  );
+  if (!frozen) return 'invalid';
+  const expected = buildCloudAnalogForecast(
+    { ...edition, parallel: edition.cloud },
+    evidence.sources,
+    child.asOf,
+    frozen,
+  );
+  if (!expected || expected.hours.length !== child.hours.length)
+    return 'invalid';
+  for (const provider of ['gfs', 'icon', 'arpege']) {
+    const a = child.sources?.[provider],
+      b = expected.sources[provider];
+    if (b === null) {
+      if (a !== null) return 'invalid';
+    } else if (
+      !a ||
+      a.id !== b.id ||
+      !['runAt', 'issuedAt', 'fetchedAt'].every((k) => sameTime(a[k], b[k]))
+    ) {
+      return 'invalid';
+    }
+  }
+  const equalValue = (a, b) =>
+    b === null ? a === null : known(a) && Math.abs(a - b) < 1e-7;
+  const valid = expected.hours.every((hour, i) => {
+    const saved = child.hours[i];
+    return (
+      saved?.start === hour.start &&
+      saved.applied === hour.applied &&
+      equalValue(saved.baselineKwh, hour.baselineKwh) &&
+      equalValue(saved.candidateKwh, hour.candidateKwh) &&
+      equalValue(saved.irradiance, hour.irradiance) &&
+      Array.isArray(saved.analogDates) &&
+      saved.analogDates.length === hour.analogDates.length &&
+      hour.analogDates.every((d, j) => saved.analogDates[j] === d)
+    );
+  });
+  return valid ? 'ready' : 'invalid';
+}
+
+function childSums() {
+  return {
+    pairedHours: 0,
+    appliedHours: 0,
+    actualKwh: 0,
+    baselineErrorKwh: 0,
+    candidateErrorKwh: 0,
+  };
+}
+
+function addChildScore(total, hour, actual) {
+  total.pairedHours++;
+  total.appliedHours += Number(hour.applied);
+  total.actualKwh += actual;
+  total.baselineErrorKwh += Math.abs(hour.baselineKwh - actual);
+  total.candidateErrorKwh += Math.abs(hour.candidateKwh - actual);
+}
+
+function childMetrics(total) {
+  const pct = (n) => (total.actualKwh > 0 ? (100 * n) / total.actualKwh : null);
+  return {
+    ...total,
+    baselineWapePercent: pct(total.baselineErrorKwh),
+    candidateWapePercent: pct(total.candidateErrorKwh),
+    savedVsBaselineKwh: total.baselineErrorKwh - total.candidateErrorKwh,
+  };
+}
+
+export function scoreArchivedGfs(editions, actuals, now, cloudEvidence) {
   const all = sums(),
     target = sums(),
     at08 = sums(),
@@ -150,6 +262,12 @@ export function scoreArchivedGfs(editions, actuals, now) {
     dueWithoutArchive = 0;
   const issued = [],
     rejected = [];
+  const childAll = childSums(),
+    childWindow = childSums(),
+    childIssued = [],
+    childRejected = [],
+    childUnverified = [];
+  let dueParentDatesWithoutChild = 0;
   for (const edition of editions) {
     const { day, trial } = edition;
     const slots = slotsForDay(day.date);
@@ -158,6 +276,17 @@ export function scoreArchivedGfs(editions, actuals, now) {
     if (status === 'invalid') rejected.push(day.date);
     if (due && status === 'missing') dueWithoutArchive++;
     const verified = status === 'ready' || status === 'fallback';
+    const childStatus = cloudAnalogStatus(edition, verified, cloudEvidence);
+    if (childStatus === 'invalid') childRejected.push(day.date);
+    if (childStatus === 'unverified') childUnverified.push(day.date);
+    if (due && verified && childStatus === 'missing')
+      dueParentDatesWithoutChild++;
+    const childHours = new Map(
+      childStatus === 'ready'
+        ? trial.cloudAnalog.hours.map((h) => [h.start, h])
+        : [],
+    );
+    const childDay = childSums();
     const byStart = new Map(
       verified ? trial.hours.map((h) => [h.start, h]) : [],
     );
@@ -174,6 +303,17 @@ export function scoreArchivedGfs(editions, actuals, now) {
       )
         continue;
       officialMeasuredHours++;
+      const childHour = childHours.get(start);
+      if (
+        childHour &&
+        known(childHour.baselineKwh) &&
+        known(childHour.candidateKwh)
+      ) {
+        addChildScore(childDay, childHour, actual);
+        addChildScore(childAll, childHour, actual);
+        if (hour >= 9 && hour < 16)
+          addChildScore(childWindow, childHour, actual);
+      }
       const candidate = byStart.get(start);
       if (
         !candidate ||
@@ -187,6 +327,13 @@ export function scoreArchivedGfs(editions, actuals, now) {
       if (hour === 8) addScore(at08, candidate, actual, hour);
       if (hour === 15) addScore(at15, candidate, actual, hour);
     }
+    if (childStatus === 'ready')
+      childIssued.push({
+        date: day.date,
+        issuedAt: trial.issuedAt,
+        asOf: trial.cloudAnalog.asOf,
+        ...childMetrics(childDay),
+      });
     if (verified)
       issued.push({
         date: day.date,
@@ -209,6 +356,15 @@ export function scoreArchivedGfs(editions, actuals, now) {
     window08To16: metrics(target),
     hour08: metrics(at08),
     hour15: metrics(at15),
+    cloudAnalog: {
+      version: CLOUD_ANALOG_VERSION,
+      issued: childIssued,
+      rejectedDates: childRejected,
+      unverifiedDates: childUnverified,
+      dueParentDatesWithoutChild,
+      all: childMetrics(childAll),
+      window09To16: childMetrics(childWindow),
+    },
   };
 }
 
@@ -241,6 +397,8 @@ async function main() {
       `${BOUNDED_DAY_AHEAD_SNAPSHOTS}
       SELECT s.id,s.day,s.model_version AS version,s.issued_at::text AS "issuedAt",
         r.inputs->>'recordedAt' AS "recordedAt",r.payload->'config'->>'version' AS "configVersion",
+        r.payload->'config' AS config,r.payload->'calibration' AS calibration,
+        r.payload->'hourlyCalibration' AS "hourlyCalibration",
         r.inputs->'parallelCalibration' AS cloud,t.payload AS trial,t.issued_at::text AS "trialIssuedAt",
         ((t.payload->>'issuedAt')::timestamptz=t.issued_at AND (t.inputs->>'recordedAt')::timestamptz=t.issued_at
           AND t.issued_at<=(((s.day->>'date')::date-1+interval '18 hours') AT TIME ZONE 'UTC')) AS "stampMatches",
@@ -274,13 +432,32 @@ async function main() {
     ),
   ]);
   const actuals = new Map(readings.map((r) => [r.start, r.production_kwh]));
+  const childIds = editions
+    .filter((e) => e.trial?.cloudAnalog)
+    .map((e) => e.id);
+  let cloudEvidence;
+  if (childIds.length) {
+    try {
+      const [sources, weather, revisions] = await Promise.all([
+        readArchivedIrradianceSources(
+          owner,
+          ...dayAheadIssueBounds(from, until),
+        ),
+        readPowerAnalogWeather(owner, addDays(from, -30), until),
+        readPowerAnalogRevisions(owner, childIds),
+      ]);
+      cloudEvidence = { sources, weather, revisions };
+    } catch {
+      console.warn('Archived cloud analog evidence unavailable');
+    }
+  }
   console.log(
     JSON.stringify(
       {
         month,
         checkedAt: now.toISOString(),
         mode: 'prospectively-archived',
-        ...scoreArchivedGfs(editions, actuals, now),
+        ...scoreArchivedGfs(editions, actuals, now, cloudEvidence),
       },
       null,
       2,

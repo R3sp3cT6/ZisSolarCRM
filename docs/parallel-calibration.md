@@ -28,6 +28,10 @@ node --conditions=react-server --experimental-transform-types --import ./tests/r
 
 This read-only command verifies the evening trial against the latest eligible official edition, its archived low-cloud correction and the native 12 UTC GFS source record. The `issued` list includes forecasts awaiting delivery and marks any archived fallback. Dates issued before the trial began count towards `dueOfficialDatesWithoutLinkedTrial`. The `all` block compares the official series, low-cloud correction, and two GFS windows on identical final meter hours. The six-hour comparison retains the archived cloud forecast outside 09:00–15:00 local. The extended trial uses 08:00–16:00. The `hour08` and `hour15` blocks show each extra interval’s contribution in kWh. Positive `savedVs09To15Kwh` means the extended window reduced absolute error. A null WAPE means the paired production total is zero.
 
+## Combined seven-hour candidate
+
+The evening job can also archive `payload.cloudAnalog`, version `evening-cloud-analog-v1`. Its seven-hour comparison uses the saved hour/low-cloud forecast at 08:00 and all other hours outside 09:00–16:00. The monthly evening GFS command above reports its own paired coverage, seven-hour GFS reference and WAPE under `cloudAnalog`. It reconstructs the candidate from the selected source archives and the original control's frozen meter revisions before counting it. Historical rows with no candidate contribute only to the original evening comparison. A slow or unavailable optional history read can leave the candidate absent for an issue. [November validation](november-evening-gfs.md)
+
 ## Checking the daily multiplier and satellite archive
 
 ```sh
